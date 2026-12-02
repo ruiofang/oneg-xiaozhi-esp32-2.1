@@ -160,8 +160,8 @@ python3 main/boards/one-g-s3cam-4g-v2.1/tests/test_status.py
 
 在 `idf.py menuconfig` 的 `Xiaozhi Assistant → ONE-G S3CAM 4G → UART1 device (4G / 舵机扩展板)` 选择 UART1 外设，保存后重新编译并烧录。
 
-- **4G 模组（默认）** 保留 ML307 和原有 4G / Wi-Fi 切换。
-- **舵机扩展板** 使用 UART1 与 STC32G12K128 交换 JSON，联网走 Wi-Fi。接线前断开 ML307 与 GPIO43/44 的信号连接。引脚、JSON 和烧录说明见[舵机扩展板工程](../../../SERVO_STC32G12K128/SERVO_PWM_STC32G12K128/README.md)。
+- **4G 模组** 保留 ML307 和原有 4G / Wi-Fi 切换。
+- **舵机扩展板（工程默认）** 使用 UART1 与 STC32G12K128 交换 JSON，联网走 Wi-Fi。接线前断开 ML307 与 GPIO43/44 的信号连接。引脚、JSON 和烧录说明见[舵机扩展板工程](../../../SERVO_STC32G12K128/SERVO_PWM_STC32G12K128/README.md)。
 
 选中舵机模式后，在同页的 `Doll PWM servos (玩偶舵机)` 下展开各通道，分别设置动作幅度、停留时间、运动次数、运动后状态及舵机标定参数。每路默认 30°、400 ms、3 次，运动后解除使能。默认勾选 `Release after motion (运动后解除使能)`。最终回中或定位后，等待该路停留时间，再停止 PWM 输出。角度以舵机中位为 0°，默认范围 −90° 至 +90°。四路 PWM 默认最小、中位、最大脉宽分别为 500、1500、2500 µs（0.5、1.5、2.5 ms），实际机械角度按舵机标定。
 

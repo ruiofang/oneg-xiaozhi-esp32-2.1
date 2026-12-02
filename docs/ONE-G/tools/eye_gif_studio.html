@@ -90,15 +90,15 @@
       <div class="stage">
         <canvas id="preview" class="round" width="320" height="320" role="img" aria-label="猫眼动画预览"></canvas>
       </div>
-      <div class="transport">
+      <div class="transport" id="transport">
         <button id="play" type="button">暂停</button>
         <input id="seek" type="range" min="0" max="1000" step="1" value="0" aria-label="预览进度">
         <output id="time" for="seek">0.00 秒</output>
       </div>
       <div class="row settings">
-        <button id="import-gif" type="button">导入 GIF</button>
+        <button id="import-image" type="button">导入 GIF / PNG</button>
         <button id="template-mode" type="button" hidden>返回模板</button>
-        <input id="gif-file" type="file" accept=".gif,image/gif" hidden>
+        <input id="image-file" type="file" accept=".gif,.png,image/gif,image/png" hidden>
       </div>
       <div class="save">
         <label class="field" for="filename">GIF 文件名
@@ -200,9 +200,9 @@
       </div>
       </div>
       <div id="import-details" class="section" hidden>
-        <h2>GIF 转换</h2>
+        <h2>图片转换</h2>
         <p class="muted" id="import-summary"></p>
-        <p class="muted">等比缩放至 160 × 160，留白和透明区域填黑，按原帧序循环播放。</p>
+        <p class="muted">等比缩放至 160 × 160，留白和透明区域填黑。</p>
       </div>
       <div class="section" id="usb-section">
         <h2>写入 ESP32-S3</h2>
@@ -661,25 +661,58 @@ function frameCanvas() {
 }
 
 async function decodeImport(file, report) {
-    if (file.size < 13 || file.size > 16 * 1024 * 1024) {
-        throw new Error('请选择不超过 16 MB 的 GIF。');
-    }
-    if (!window.ImageDecoder || !await ImageDecoder.isTypeSupported('image/gif')) {
-        throw new Error('此浏览器无法解码 GIF，请使用新版 Chrome 或 Edge。');
+    if (file.size > 16 * 1024 * 1024) {
+        throw new Error('请选择不超过 16 MB 的 GIF 或 PNG。');
     }
     const input = await file.arrayBuffer();
-    const signature = String.fromCharCode(...new Uint8Array(input, 0, 6));
-    if (signature !== 'GIF89a' && signature !== 'GIF87a') throw new Error('该文件不是 GIF。');
     const header = new DataView(input);
-    const width = header.getUint16(6, true), height = header.getUint16(8, true);
+    let format, width, height;
+    if (input.byteLength >= 33 && header.getUint32(0) === 0x89504e47 &&
+        header.getUint32(4) === 0x0d0a1a0a && header.getUint32(8) === 13 &&
+        header.getUint32(12) === 0x49484452) { // PNG signature and IHDR
+        format = 'PNG';
+        width = header.getUint32(16);
+        height = header.getUint32(20);
+    } else if (input.byteLength >= 13) {
+        const signature = String.fromCharCode(...new Uint8Array(input, 0, 6));
+        if (signature === 'GIF89a' || signature === 'GIF87a') {
+            format = 'GIF';
+            width = header.getUint16(6, true);
+            height = header.getUint16(8, true);
+        }
+    }
+    if (!format) throw new Error('请选择有效的 GIF 或 PNG 文件。');
     if (!width || !height || width > 2048 || height > 2048) {
-        throw new Error('GIF 每边需在 1～2048 像素内。');
+        throw new Error(format + ' 每边需在 1～2048 像素内。');
     }
     const canvas = frameCanvas();
     const ctx = canvas.getContext('2d', {alpha: false, willReadFrequently: true});
     const scale = FRAME_SIZE / Math.max(width, height);
     const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
     const x = Math.floor((FRAME_SIZE - w) / 2), y = Math.floor((FRAME_SIZE - h) / 2);
+    const readFrame = image => {
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, FRAME_SIZE, FRAME_SIZE);
+        ctx.drawImage(image, x, y, w, h);
+        return ctx.getImageData(0, 0, FRAME_SIZE, FRAME_SIZE).data;
+    };
+
+    if (format === 'PNG') {
+        const image = await createImageBitmap(new Blob([input], {type: 'image/png'})).catch(() => {
+            throw new Error('无法解码 PNG，请检查源文件。');
+        });
+        try {
+            const delay = 10; // GIF delay is in centiseconds.
+            return {format, width, height, frames: [readFrame(image)], delays: [delay],
+                ends: [delay / 100], duration: delay / 100};
+        } finally {
+            image.close();
+        }
+    }
+
+    if (!window.ImageDecoder || !await ImageDecoder.isTypeSupported('image/gif')) {
+        throw new Error('此浏览器无法解码 GIF，请使用新版 Chrome 或 Edge。');
+    }
     const decoder = new ImageDecoder({data: input, type: 'image/gif', preferAnimation: true});
     try {
         await decoder.tracks.ready;
@@ -696,10 +729,7 @@ async function decodeImport(file, report) {
                 const delay = Math.max(2, Math.round((image.duration || 100000) / 10000));
                 total += delay;
                 if (total > 6000) throw new Error('请选择单轮不超过 60 秒的 GIF。');
-                ctx.fillStyle = '#000000';
-                ctx.fillRect(0, 0, FRAME_SIZE, FRAME_SIZE);
-                ctx.drawImage(image, x, y, w, h);
-                frames.push(ctx.getImageData(0, 0, FRAME_SIZE, FRAME_SIZE).data);
+                frames.push(readFrame(image));
                 delays.push(delay);
                 ends.push(total / 100);
             } finally {
@@ -707,7 +737,7 @@ async function decodeImport(file, report) {
             }
             if (i % 8 === 0) report(Math.round(100 * i / count));
         }
-        return {frames, delays, ends, duration: total / 100, width, height};
+        return {format, frames, delays, ends, duration: total / 100, width, height};
     } finally {
         decoder.close();
     }
@@ -795,10 +825,11 @@ let frameRequest = 0;
 
 function updatePreview(now) {
     const duration = imported?.duration ?? state.duration;
-    if (playing && lastFrameTime !== null) {
+    const moving = playing && imported?.format !== 'PNG';
+    if (moving && lastFrameTime !== null) {
         position = (position + (now - lastFrameTime) / 1000) % duration;
     }
-    lastFrameTime = playing ? now : null;
+    lastFrameTime = moving ? now : null;
     if (imported) {
         const index = imported.ends.findIndex(end => end > position);
         const pixels = imported.frames[index === -1 ? imported.frames.length - 1 : index];
@@ -811,7 +842,7 @@ function updatePreview(now) {
     }
     $('seek').value = Math.round(position / duration * 1000);
     $('time').value = position.toFixed(2) + ' 秒';
-    frameRequest = playing ? requestAnimationFrame(updatePreview) : 0;
+    frameRequest = moving ? requestAnimationFrame(updatePreview) : 0;
 }
 
 function redraw() {
@@ -830,7 +861,7 @@ function setUsbStatus(text, error = false) {
 
 function setBusy(value) {
     busy = value;
-    for (const id of ['download', 'import-gif', 'template-mode', 'usb-refresh', 'usb-device', 'usb-target']) {
+    for (const id of ['download', 'import-image', 'template-mode', 'usb-refresh', 'usb-device', 'usb-target']) {
         $(id).disabled = busy;
     }
     updateUsbButtons();
@@ -846,6 +877,7 @@ function showMode() {
     $('import-details').hidden = !imported;
     $('template-mode').hidden = !imported;
     $('template-controls').hidden = Boolean(imported);
+    $('transport').hidden = imported?.format === 'PNG';
     position = 0;
     lastFrameTime = null;
     redraw();
@@ -934,7 +966,7 @@ $('seek').addEventListener('input', () => {
 });
 
 function filenameStem(value) {
-    const cleaned = value.trim().replace(/\.(gif|json)$/i, '')
+    const cleaned = value.trim().replace(/\.(gif|png|json)$/i, '')
         .replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/[. ]+$/, '');
     if (!cleaned) return 'cat_eye_' + $('preset').value;
     return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])($|\.)/i.test(cleaned) ? '_' + cleaned : cleaned;
@@ -951,14 +983,14 @@ function downloadBlob(blob, filename) {
     setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
-$('import-gif').addEventListener('click', () => $('gif-file').click());
-$('gif-file').addEventListener('change', async event => {
+$('import-image').addEventListener('click', () => $('image-file').click());
+$('image-file').addEventListener('change', async event => {
     const input = event.target;
     const file = input.files[0];
     input.value = '';
     if (!file || busy) return;
     setBusy(true);
-    setStatus('正在读取 GIF…');
+    setStatus('正在读取图片…');
     try {
         const clip = await decodeImport(file, progress => setStatus('正在读取 GIF… ' + progress + '%'));
         if (!imported) templateName = $('filename').value;
@@ -967,10 +999,11 @@ $('gif-file').addEventListener('change', async event => {
         $('filename').value = name;
         const matchingTarget = name.replace(/^cat_eye_/, '');
         if (Object.hasOwn(PRESETS, matchingTarget)) $('usb-target').value = matchingTarget;
-        $('import-summary').textContent =
-            `${clip.width} × ${clip.height} → 160 × 160 · ${clip.frames.length} 帧 · ${clip.duration.toFixed(2)} 秒`;
+        const details = clip.format === 'PNG' ? '静态画面 · 单帧 GIF' :
+            `${clip.frames.length} 帧 · ${clip.duration.toFixed(2)} 秒 · 循环播放`;
+        $('import-summary').textContent = `${clip.width} × ${clip.height} → 160 × 160 · ${details}`;
         showMode();
-        setStatus('GIF 已导入，可预览或下载。');
+        setStatus(clip.format + ' 已导入，可预览或下载 GIF。');
     } catch (error) {
         setStatus('无法导入。' + error.message, true);
     } finally {
