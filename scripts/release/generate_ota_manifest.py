@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import quote, urljoin
 
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_FIRMWARE = PROJECT_ROOT / "build" / "xiaozhi.bin"
 DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "releases" / "ota"
 DEFAULT_BASE_URL = "http://120.27.145.121:8090/xiaozhi/AI_Board_V2.1/CAA/OTA/"

@@ -17,9 +17,9 @@
 在项目根目录运行以下命令，生成结果默认写入本目录：
 
 ```bash
-python3 scripts/generate_one_g_cat_eye_gifs.py
-./scripts/generate_one_g_nezha_faces.sh
-python3 scripts/generate_one_g_faces.py
+python3 scripts/one_g_faces/generate_one_g_cat_eye_gifs.py
+./scripts/one_g_faces/generate_one_g_nezha_faces.sh
+python3 scripts/one_g_faces/generate_one_g_faces.py
 ```
 
 素材源文件保留在 `docs/ONE-G/sucai/`；ONE-G 预览及下载包在

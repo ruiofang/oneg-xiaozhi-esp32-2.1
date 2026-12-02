@@ -8,10 +8,11 @@ import zipfile
 import oss2
 import json
 import requests
+from pathlib import Path
 from requests.exceptions import RequestException
 
 # 切换到项目根目录
-os.chdir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.chdir(Path(__file__).resolve().parents[2])
 
 def get_chip_id_string(chip_id):
     return {

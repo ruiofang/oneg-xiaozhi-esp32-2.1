@@ -36,7 +36,7 @@ fix_esp_image_effects_link_directory()
 # ESP-IDF 5.5 exports default-only definitions as blank IDE controls.
 idf_build_get_property(kconfig_menus SDKCONFIG_JSON_MENUS)
 idf_build_get_property(idf_python PYTHON)
-set(filter_kconfig_menus "${CMAKE_CURRENT_LIST_DIR}/scripts/filter_kconfig_menus.py")
+set(filter_kconfig_menus "${CMAKE_CURRENT_LIST_DIR}/scripts/firmware_build/filter_kconfig_menus.py")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${filter_kconfig_menus}")
 execute_process(
     COMMAND "${idf_python}" "${filter_kconfig_menus}" "${kconfig_menus}"

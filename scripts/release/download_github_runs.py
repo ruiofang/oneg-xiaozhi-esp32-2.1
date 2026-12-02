@@ -3,7 +3,7 @@
 Download GitHub Actions artifacts and rename them with version numbers.
 
 Usage:
-    python download_github_runs.py 2.0.4 https://github.com/78/xiaozhi-esp32/actions/runs/18866246016
+    python scripts/release/download_github_runs.py 2.0.4 https://github.com/78/xiaozhi-esp32/actions/runs/18866246016
 """
 
 import argparse
@@ -16,6 +16,9 @@ from urllib.parse import urlparse
 
 import requests
 from dotenv import load_dotenv
+
+
+DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parents[2] / "releases"
 
 
 def parse_github_run_url(url: str) -> tuple[str, str, str]:
@@ -172,8 +175,9 @@ def main():
     )
     parser.add_argument(
         "--output-dir",
-        default="../releases",
-        help="Output directory for downloaded artifacts (default: ../releases)"
+        type=Path,
+        default=DEFAULT_OUTPUT_DIR,
+        help="Output directory for downloaded artifacts (default: repository releases/)"
     )
     
     args = parser.parse_args()
@@ -209,7 +213,7 @@ def main():
         print()
         
         # Create output directory
-        output_dir = Path(args.output_dir)
+        output_dir = args.output_dir
         output_dir.mkdir(parents=True, exist_ok=True)
         
         # Download and rename each artifact

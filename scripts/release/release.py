@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Optional
 
 # Switch to project root directory
-os.chdir(Path(__file__).resolve().parent.parent)
+os.chdir(Path(__file__).resolve().parents[2])
 
 ################################################################################
 # Common utility functions

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-project_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+project_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 source_dir=${1:-"${project_dir}/docs/ONE-G/sucai/nz"}
 output_dir=${2:-"${project_dir}/main/boards/common/one_g_assets/nezha_faces"}
 

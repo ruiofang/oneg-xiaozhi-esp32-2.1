@@ -69,10 +69,22 @@ ONE-G 静态目录必须提供 `latest.json` 和 JSON 指向的固件 BIN，设�
 `latest.json` 不需要包含语音服务凭据。发布当前编译结果可执行：
 
 ```bash
-python3 scripts/generate_ota_manifest.py \
+python3 scripts/release/generate_ota_manifest.py \
   --firmware-name xiaozhi.bin \
   --base-url http://120.27.145.121:8090/xiaozhi/AI_Board_V2.1/CAA/OTA/
 ```
+
+完整的发布步骤见[静态 OTA 发布说明](scripts/release/README_OTA.md)。
+
+## 脚本目录
+
+| 目录 | 用途 |
+| --- | --- |
+| [scripts/firmware_build/](scripts/firmware_build/) | 构建时生成语言和默认资源，整理 Kconfig 菜单 |
+| [scripts/release/](scripts/release/) | 固件编译打包、OTA 清单生成、GitHub Actions 产物下载和版本发布 |
+| [scripts/one_g_faces/](scripts/one_g_faces/) | 生成 ONE-G 猫眼、默认表情和哪吒表情 GIF |
+| [scripts/acoustic_check/](scripts/acoustic_check/) | 音频调试、声波测试和声波配网 |
+| [scripts/ogg_converter/](scripts/ogg_converter/) | MP3 和其他音效文件转换为小智 OGG 格式 |
 
 ## 编译烧录
 

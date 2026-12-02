@@ -36,7 +36,7 @@
 ## 重新生成
 
 ```bash
-python3 scripts/generate_one_g_faces.py
+python3 scripts/one_g_faces/generate_one_g_faces.py
 ```
 
 依赖 Python 3、FFmpeg、FFprobe，无需再次调用图像服务。

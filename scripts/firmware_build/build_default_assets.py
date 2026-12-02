@@ -6,8 +6,8 @@ This script reads configuration from sdkconfig and builds the appropriate assets
 for the current board configuration.
 
 Usage:
-    ./build_default_assets.py --sdkconfig <path> --builtin_text_font <font_name> \
-        --default_emoji_collection <collection_name> --output <output_path>
+    python3 scripts/firmware_build/build_default_assets.py --sdkconfig <path> \
+        --builtin_text_font <font_name> --emoji_collection <collection_name> --output <output_path>
 """
 
 import argparse
@@ -775,7 +775,7 @@ def main():
     if not args.esp_sr_model_path or not args.xiaozhi_fonts_path:
         # Calculate project root from script location
         script_dir = os.path.dirname(os.path.abspath(__file__))
-        project_root = os.path.dirname(script_dir)
+        project_root = os.path.abspath(os.path.join(script_dir, "..", ".."))
         
         if not args.esp_sr_model_path:
             args.esp_sr_model_path = os.path.join(project_root, "managed_components", "espressif__esp-sr", "model")

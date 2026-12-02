@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import zipfile
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 ART = ROOT / "docs/ONE-G/sucai/ONE-G/generated"
 OUTPUT = ROOT / "main/boards/common/one_g_assets/one_g_faces"
 SIZE = 240

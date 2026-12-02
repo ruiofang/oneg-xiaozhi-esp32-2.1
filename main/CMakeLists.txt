@@ -238,12 +238,12 @@ target_compile_definitions(${COMPONENT_LIB}
 # Add generation rules
 add_custom_command(
     OUTPUT ${LANG_HEADER}
-    COMMAND python ${PROJECT_DIR}/scripts/gen_lang.py
+    COMMAND python ${PROJECT_DIR}/scripts/firmware_build/gen_lang.py
             --language "${LANG_DIR}"
             --output "${LANG_HEADER}"
     DEPENDS
         ${LANG_JSON}
-        ${PROJECT_DIR}/scripts/gen_lang.py
+        ${PROJECT_DIR}/scripts/firmware_build/gen_lang.py
     COMMENT "Generating ${LANG_DIR} language config"
 )
 
@@ -300,10 +300,10 @@ function(build_default_assets_bin)
     # Create custom command to build assets
     add_custom_command(
         OUTPUT ${GENERATED_ASSETS_BIN}
-        COMMAND python ${PROJECT_DIR}/scripts/build_default_assets.py ${BUILD_ARGS}
+        COMMAND python ${PROJECT_DIR}/scripts/firmware_build/build_default_assets.py ${BUILD_ARGS}
         DEPENDS
             ${SDKCONFIG}
-            ${PROJECT_DIR}/scripts/build_default_assets.py
+            ${PROJECT_DIR}/scripts/firmware_build/build_default_assets.py
             ${DEFAULT_ASSETS_EXTRA_DEPENDS}
         COMMENT "Building default assets.bin based on configuration"
         VERBATIM

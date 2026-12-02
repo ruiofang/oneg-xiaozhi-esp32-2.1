@@ -34,3 +34,9 @@ pip install ffmpeg-python
 python ogg_covertor.py
 ```
 
+在项目根目录执行以下命令可将单个 MP3 转换为小智使用的 OGG 音效。
+
+```bash
+sh scripts/ogg_converter/mp3_to_ogg.sh input.mp3 output.ogg
+```
+

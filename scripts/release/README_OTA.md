@@ -8,16 +8,16 @@ ONE-G 板保留小智原版 OTA 的 JSON 响应格式，但为适配静态文件
 ONE-G 板同时兼容 `{"version":"2.0.6","url":"http://.../xiaozhi.bin"}`
 这种扁平静态清单；项目生成器仍默认输出小智原版的 `firmware` 包装格式。
 
-编译完成后，生成待发布的两个文件：
+编译完成后，在项目根目录生成待发布的两个文件。
 
 ```bash
-python3 scripts/generate_ota_manifest.py
+python3 scripts/release/generate_ota_manifest.py
 ```
 
 如果服务器固定使用 `xiaozhi.bin` 这个文件名，执行：
 
 ```bash
-python3 scripts/generate_ota_manifest.py --firmware-name xiaozhi.bin
+python3 scripts/release/generate_ota_manifest.py --firmware-name xiaozhi.bin
 ```
 
 默认输出：
