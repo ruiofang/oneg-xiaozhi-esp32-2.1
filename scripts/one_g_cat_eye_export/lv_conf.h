@@ -1,0 +1,8 @@
+#ifndef LV_CONF_H
+#define LV_CONF_H
+
+#define LV_USE_STDLIB_MALLOC LV_STDLIB_CLIB
+#define LV_USE_SNAPSHOT 1
+#define LV_FONT_FMT_TXT_LARGE 1
+
+#endif

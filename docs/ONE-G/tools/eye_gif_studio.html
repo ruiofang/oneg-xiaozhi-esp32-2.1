@@ -1,0 +1,1157 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>猫眼 GIF 编辑器</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #111716;
+      --panel: #1b2422;
+      --line: #364540;
+      --text: #edf6f1;
+      --muted: #aebeb6;
+      --mint: #a1ebc8;
+      font-family: "Microsoft YaHei", "Noto Sans CJK SC", "PingFang SC", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); }
+    main { max-width: 1160px; margin: auto; padding: 32px clamp(14px, 4vw, 48px) 40px; }
+    header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 20px; margin-bottom: 24px; }
+    h1 { margin: 0; font-size: clamp(1.6rem, 4vw, 2.35rem); letter-spacing: -.03em; }
+    h2 { margin: 0; font-size: 1.02rem; font-weight: 650; }
+    .muted, output { color: var(--muted); font-size: .86rem; }
+    .grid { display: grid; grid-template-columns: minmax(0, .94fr) minmax(0, 1.06fr); align-items: start; gap: 18px; }
+    .panel { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
+    .preview { position: sticky; top: 16px; padding: 16px; }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .between { justify-content: space-between; }
+    .stage {
+      display: grid; place-items: center; margin: 12px 0;
+      padding: 14px; border: 1px solid #2d3a36; border-radius: 12px; background: #0c1513;
+    }
+    canvas {
+      width: min(100%, 352px); aspect-ratio: 1; height: auto;
+      display: block; border: 1px solid #54645e; background: #000;
+    }
+    canvas.round { border-radius: 50%; }
+    .transport { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+    .transport output { min-width: 4em; text-align: right; font-variant-numeric: tabular-nums; }
+    .editor { padding: 16px; }
+    .section + .section, #usb-section { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+    .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; margin-top: 8px; }
+    .field { display: grid; gap: 4px; min-width: 0; font-size: .86rem; }
+    .field output { font-variant-numeric: tabular-nums; }
+    .check { display: inline-flex; align-items: center; gap: 6px; font-size: .84rem; white-space: nowrap; }
+    [hidden] { display: none !important; }
+    button, select, input { font: inherit; accent-color: var(--mint); }
+    button, select, input[type=text] {
+      color: var(--text); background: #26322f; border: 1px solid #4a5b54; border-radius: 7px;
+      min-height: 34px; padding: 5px 8px; min-width: 0;
+    }
+    button { cursor: pointer; white-space: nowrap; }
+    button:hover { background: #374943; }
+    button:disabled { cursor: wait; opacity: .68; }
+    button.primary { background: var(--mint); color: #0d2b1d; border-color: var(--mint); font-weight: 700; }
+    button.primary:hover { background: #c0f6da; }
+    :focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
+    input[type=range] { width: 100%; min-width: 0; margin: 0; height: 19px; }
+    .swatches { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+    .swatches label { display: grid; gap: 4px; font-size: .83rem; }
+    input[type=color] { width: 100%; height: 30px; padding: 2px; border: 1px solid #4a5b54; border-radius: 6px; background: #26322f; cursor: pointer; }
+    .save { margin-top: 14px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+    .status { margin: 8px 0 0; min-height: 1.3em; font-size: .82rem; }
+    .status[data-error=true] { color: #ffc6b1; }
+    .settings { margin-top: 8px; }
+    .settings button:not(.primary), #reset { background: transparent; font-size: .83rem; }
+    .settings button:not(.primary):hover, #reset:hover { background: #374943; }
+    @media (max-width: 680px) {
+      main { padding-top: 18px; }
+      header { margin-bottom: 14px; }
+      .grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+      .preview { position: static; }
+      canvas { width: min(100%, 280px); }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>猫眼 GIF 编辑器</h1>
+    <span class="muted">本地编辑 · 导出 160 × 160 循环 GIF</span>
+  </header>
+  <div class="grid">
+    <section class="panel preview" aria-labelledby="preview-title">
+      <div class="row between">
+        <h2 id="preview-title">实时预览</h2>
+        <label class="check"><input id="round" type="checkbox" checked> 圆屏遮罩</label>
+      </div>
+      <div class="stage">
+        <canvas id="preview" class="round" width="320" height="320" role="img" aria-label="猫眼动画预览"></canvas>
+      </div>
+      <div class="transport">
+        <button id="play" type="button">暂停</button>
+        <input id="seek" type="range" min="0" max="1000" step="1" value="0" aria-label="预览进度">
+        <output id="time" for="seek">0.00 秒</output>
+      </div>
+      <div class="row settings">
+        <button id="import-gif" type="button">导入 GIF</button>
+        <button id="template-mode" type="button" hidden>返回模板</button>
+        <input id="gif-file" type="file" accept=".gif,image/gif" hidden>
+      </div>
+      <div class="save">
+        <label class="field" for="filename">GIF 文件名
+          <input id="filename" type="text" value="cat_eye_neutral" maxlength="64" spellcheck="false">
+        </label>
+        <button class="primary" id="download" type="button">下载 GIF</button>
+      </div>
+      <p id="status" class="muted status" role="status"></p>
+    </section>
+
+    <section class="panel editor">
+      <div id="template-controls">
+      <div class="section">
+        <div class="row between">
+          <h2 id="edit-title">表情</h2>
+          <button id="reset" type="button">重置模板</button>
+        </div>
+        <div class="fields">
+          <label class="field">模板<select id="preset"></select></label>
+          <label class="field">眼睛布局
+            <select id="layout" data-key="layout">
+              <option value="single">单眼（双屏并联）</option>
+              <option value="dual">双眼（单屏）</option>
+            </select>
+          </label>
+          <label class="field">眼型
+            <select id="shape" data-key="shape">
+              <option value="oval">椭圆猫眼</option>
+              <option value="smile">弧形笑眼</option>
+              <option value="grin">微笑瞳孔</option>
+            </select>
+          </label>
+          <label class="field">瞳孔
+            <select id="symbol" data-key="symbol">
+              <option value="normal">竖瞳</option>
+              <option value="heart">爱心</option>
+              <option value="star">星星</option>
+              <option value="spiral">螺旋</option>
+            </select>
+          </label>
+          <label class="field">装饰
+            <select id="accent" data-key="accent">
+              <option value="none">无</option>
+              <option value="tears">泪滴</option>
+              <option value="sweat">汗滴</option>
+              <option value="blush">脸红</option>
+              <option value="sleep">睡眠符号</option>
+              <option value="question">问号</option>
+              <option value="thinking">省略号</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div class="section">
+        <h2>形状与视线</h2>
+        <div class="fields" id="sliders"></div>
+        <div class="swatches" id="colors"></div>
+      </div>
+      <div class="section">
+        <h2>循环动画</h2>
+        <div class="fields">
+          <label class="field">眨眼
+            <select id="blink" data-key="blink">
+              <option value="both">双眼眨眼</option>
+              <option value="left">左眼眨眼</option>
+              <option value="right">右眼眨眼</option>
+              <option value="slow">慢眨眼</option>
+              <option value="none">无</option>
+            </select>
+          </label>
+          <label class="field">视线移动
+            <select id="motion" data-key="motion">
+              <option value="horizontal">左右张望</option>
+              <option value="vertical">上下张望</option>
+              <option value="still">固定</option>
+            </select>
+          </label>
+          <label class="field">时长
+            <select id="duration" data-key="duration">
+              <option value="1.6">1.6 秒</option>
+              <option value="2.4">2.4 秒</option>
+              <option value="3.6">3.6 秒</option>
+              <option value="5.6">5.6 秒</option>
+            </select>
+          </label>
+          <label class="field">帧率
+            <select id="fps" data-key="fps">
+              <option value="10">10 帧/秒</option>
+              <option value="12.5">12.5 帧/秒</option>
+              <option value="20">20 帧/秒</option>
+            </select>
+          </label>
+        </div>
+        <div class="row settings">
+          <button id="save-settings" type="button">保存参数</button>
+          <button id="open-settings" type="button">打开参数</button>
+          <input id="settings-file" type="file" accept=".json,application/json" hidden>
+        </div>
+      </div>
+      </div>
+      <div id="import-details" class="section" hidden>
+        <h2>GIF 转换</h2>
+        <p class="muted" id="import-summary"></p>
+        <p class="muted">等比缩放至 160 × 160，留白和透明区域填黑，按原帧序循环播放。</p>
+      </div>
+      <div class="section" id="usb-section">
+        <h2>写入 ESP32-S3</h2>
+        <p class="muted" id="usb-offline">使用「ONE-G 猫眼 GIF」桌面应用写入设备。</p>
+        <div id="usb-controls" hidden>
+          <div class="fields">
+            <label class="field">USB 设备<select id="usb-device"></select></label>
+            <label class="field">替换表情<select id="usb-target"></select></label>
+          </div>
+          <div class="row settings">
+            <button id="usb-refresh" type="button">刷新设备</button>
+            <button class="primary" id="usb-flash" type="button">写入表情</button>
+            <button id="usb-restore" type="button">恢复上次备份</button>
+          </div>
+          <p class="muted">使用已启用 GIF 动态猫眼的 V2.1 固件。USB 写入期间请保持连接。</p>
+          <p class="status muted" id="usb-status" role="status"></p>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+<script>
+'use strict';
+
+const FRAME_SIZE = 160;
+const TAU = Math.PI * 2;
+const SETTINGS_FORMAT = 'one-g-cat-eye-gif';
+const $ = id => document.getElementById(id);
+
+// Layout dimensions use the same proportions as the firmware vector face.
+const DEFAULTS = {
+    layout: 'single', shape: 'oval', symbol: 'normal', accent: 'none',
+    lw: 1, lh: 1, rw: 1, rh: 1, pupil: 1, tilt: 0, gx: 0, gy: 0,
+    background: '#000000', white: '#f0f5f1', iris: '#4c9b89', ink: '#0b2028',
+    blink: 'both', motion: 'horizontal', duration: 3.6, fps: 20,
+};
+
+const PRESETS = {
+    neutral: ['自然', {}],
+    relaxed: ['放松', {lh: .85, rh: .85, blink: 'slow'}],
+    happy: ['开心', {}],
+    laughing: ['大笑', {shape: 'smile', lw: 1.15, rw: 1.15, lh: .74, rh: .74}],
+    funny: ['笑出泪', {shape: 'smile', accent: 'tears', lh: .7, rh: .7}],
+    loving: ['喜欢', {symbol: 'heart', lh: .95, rh: .95, blink: 'slow'}],
+    confident: ['自信', {lh: .7, rh: .7, tilt: .45}],
+    delicious: ['满足', {shape: 'smile', lh: .58, rh: .58}],
+    kissy: ['飞吻', {symbol: 'heart', accent: 'blush', lw: .85, rw: .85, lh: .8, rh: .8}],
+    cool: ['酷', {lw: 1.2, rw: 1.2, lh: .35, rh: .35, pupil: .7}],
+    sad: ['难过', {lh: .7, rh: .7, gy: .35, tilt: -.7}],
+    crying: ['哭泣', {accent: 'tears', lh: .8, rh: .8, gy: .4, tilt: -.7}],
+    angry: ['生气', {lw: 1.1, rw: 1.1, lh: .5, rh: .5, pupil: .7, gy: .2, tilt: 1}],
+    surprised: ['惊讶', {lw: 1.2, rw: 1.2, lh: 1.25, rh: 1.25, pupil: 1.45}],
+    shocked: ['震惊', {accent: 'sweat', lw: 1.3, rw: 1.3, lh: 1.35, rh: 1.35, pupil: .65}],
+    thinking: ['思考', {accent: 'thinking', lw: .8, lh: .7, rw: 1.1, rh: 1.05, gx: .25, gy: -.3}],
+    confused: ['困惑', {accent: 'question', lw: .85, lh: .8, rw: 1.1, rh: 1.1}],
+    embarrassed: ['尴尬', {accent: 'blush', lw: .9, rw: .9, lh: .6, rh: .6, gx: .3}],
+    sleepy: ['困倦', {accent: 'sleep', lh: .15, rh: .15, pupil: .85, blink: 'slow'}],
+    winking: ['眨单眼', {blink: 'left'}],
+    silly: ['调皮', {lw: 1.1, lh: 1.1, rw: .85, rh: .06, gx: -.2, gy: .2, blink: 'right'}],
+    excited: ['兴奋', {symbol: 'star', lw: 1.08, rw: 1.08, lh: 1.1, rh: 1.1}],
+    curious: ['好奇', {accent: 'question', lw: .9, lh: .92, rw: 1.05, rh: 1.08, gx: .35, gy: -.35}],
+    worried: ['担心', {accent: 'sweat', lw: .95, rw: .95, lh: .78, rh: .78, gx: -.25, gy: .15, tilt: -.7}],
+    scared: ['害怕', {accent: 'sweat', lw: 1.05, rw: 1.05, lh: 1.08, rh: 1.08, pupil: .65}],
+    tired: ['疲倦', {accent: 'sleep', lh: .35, rh: .4, gy: .25, blink: 'slow'}],
+    sleeping: ['睡着', {accent: 'sleep', lh: .06, rh: .06, motion: 'still', blink: 'none'}],
+    bored: ['无聊', {lh: .5, rh: .5, gx: -.4}],
+    dizzy: ['眩晕', {symbol: 'spiral'}],
+    proud: ['骄傲', {lw: 1.02, lh: .65, rw: .95, rh: .78, gx: .25, gy: -.1, tilt: .45}],
+    shy: ['害羞', {accent: 'blush', lw: .88, rw: .88, lh: .72, rh: .72, gx: .4, gy: .35}],
+    frustrated: ['烦躁', {lw: 1.05, rw: 1.05, lh: .42, rh: .42, gy: .2, tilt: 1}],
+    focused: ['专注', {lw: .95, rw: .95, lh: .8, rh: .8, pupil: .6, motion: 'still'}],
+};
+
+const RANGES = {
+    lw: ['眼宽 / 左眼宽', .3, 1.5], lh: ['眼高 / 左眼高', .06, 1.5],
+    rw: ['右眼宽', .3, 1.5], rh: ['右眼高', .06, 1.5],
+    pupil: ['瞳孔宽度', .4, 1.6], tilt: ['眼睑倾斜', -1, 1],
+    gx: ['水平视线', -.75, .75], gy: ['垂直视线', -.65, .65],
+};
+const COLORS = {background: '底色', white: '眼白', iris: '虹膜', ink: '瞳孔色'};
+
+function clamp(value, low, high) {
+    return Math.min(high, Math.max(low, value));
+}
+
+function tint(hex, scale) {
+    const number = Number.parseInt(hex.slice(1), 16);
+    return '#' + [16, 8, 0].map(shift => {
+        const channel = (number >> shift) & 255;
+        const changed = scale < 1 ? channel * scale : channel + (255 - channel) * (scale - 1);
+        return Math.round(changed).toString(16).padStart(2, '0');
+    }).join('');
+}
+
+function ellipse(ctx, x, y, w, h) {
+    ctx.beginPath();
+    ctx.ellipse(x, y, w / 2, h / 2, 0, 0, TAU);
+}
+
+function capsule(ctx, x, y, w, h) {
+    ctx.beginPath();
+    ctx.roundRect(x - w / 2, y - h / 2, w, h, Math.min(w, h) / 2);
+}
+
+function gradient(ctx, y, h, top, bottom) {
+    const fill = ctx.createLinearGradient(0, y - h / 2, 0, y + h / 2);
+    fill.addColorStop(0, top);
+    fill.addColorStop(1, bottom);
+    return fill;
+}
+
+function arc(ctx, x, y, w, h) {
+    ctx.beginPath();
+    ctx.moveTo(x - w / 2, y + h / 2);
+    ctx.quadraticCurveTo(x, y - 1.5 * h, x + w / 2, y + h / 2);
+    ctx.stroke();
+}
+
+function drawSymbol(ctx, kind, x, y, size, phase) {
+    ctx.beginPath();
+    if (kind === 'heart') {
+        ctx.moveTo(x, y + size * .47);
+        ctx.bezierCurveTo(x - size, y - size * .17, x - size * .37, y - size * .79, x, y - size * .31);
+        ctx.bezierCurveTo(x + size * .37, y - size * .79, x + size, y - size * .17, x, y + size * .47);
+        ctx.strokeStyle = '#ff7daa';
+    } else if (kind === 'star') {
+        for (let i = 0; i < 10; i++) {
+            const angle = i * TAU / 10 - Math.PI / 2;
+            const radius = size * (i % 2 ? .23 : .5);
+            ctx.lineTo(x + Math.cos(angle) * radius, y + Math.sin(angle) * radius);
+        }
+        ctx.closePath();
+        ctx.strokeStyle = '#ffcd55';
+    } else {
+        for (let i = 0; i <= 64; i++) {
+            const radius = i * size / 128;
+            const angle = TAU * (i / 24 + phase);
+            ctx.lineTo(x + Math.cos(angle) * radius, y + Math.sin(angle) * radius);
+        }
+        ctx.strokeStyle = '#456a80';
+    }
+    ctx.lineWidth = Math.max(2, size / 12);
+    ctx.stroke();
+}
+
+function drawAccent(ctx, state, x, y, width, height, side, phase) {
+    const drift = phase % 1;
+    switch (state.accent) {
+        case 'tears':
+        case 'sweat': {
+            const offset = state.accent === 'tears' ? height / 3 : -height / 3;
+            const cy = y + offset + drift * 17;
+            const cx = x + side * width * .32;
+            ctx.globalAlpha = .88 - drift * .45;
+            ctx.fillStyle = '#68caff';
+            ctx.beginPath();
+            ctx.moveTo(cx, cy - 7);
+            ctx.bezierCurveTo(cx - 6, cy, cx - 5, cy + 8, cx, cy + 8);
+            ctx.bezierCurveTo(cx + 5, cy + 8, cx + 6, cy, cx, cy - 7);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            break;
+        }
+        case 'blush':
+            ellipse(ctx, x + side * width * .24, y + height / 2 + 5, width / 3, 7);
+            ctx.fillStyle = '#ff819f9c';
+            ctx.fill();
+            break;
+        case 'sleep':
+        case 'question':
+        case 'thinking': {
+            const sleep = state.accent === 'sleep';
+            const text = sleep ? (drift < .5 ? 'z' : 'Z') :
+                (state.accent === 'question' ? '?' : '.'.repeat(1 + Math.floor(drift * 3)));
+            ctx.fillStyle = sleep ? '#b0d9ea' : tint(state.iris, 1.52);
+            ctx.font = 'bold 16px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(text, x + side * width * .3,
+                sleep ? y - 13 - drift * 18 : y - Math.max(14, height * .4));
+            break;
+        }
+    }
+}
+
+function eyeOpenness(state, seconds, right) {
+    const blink = state.blink;
+    if (blink === 'none' || (blink === 'left' && right) ||
+        (blink === 'right' && !right && state.layout === 'dual')) return 1;
+    const span = blink === 'slow' ? .7 : blink === 'both' ? .32 : .48;
+    const offset = Math.abs(seconds - state.duration * .57) / (span / 2);
+    const t = clamp(offset, 0, 1);
+    return .04 + .96 * t * t * (3 - 2 * t);
+}
+
+function drawEye(ctx, state, seconds, right) {
+    const single = state.layout === 'single';
+    const side = right ? -1 : 1;
+    const x = single ? 80 : 80 - side * 36.8;
+    const y = 80;
+    const width = Math.min(single ? 150 : 70, (single ? 134.4 : 57.6) * (right ? state.rw : state.lw));
+    const eyeHeight = Math.min(single ? 150 : 141, (single ? 118.4 : 68.8) * (right ? state.rh : state.lh));
+    const openness = eyeOpenness(state, seconds, right);
+    const height = Math.max(3, eyeHeight * openness);
+    const animation = seconds / state.duration;
+    const drift = Math.sin(animation * TAU) * .31;
+    const gx = clamp(state.gx + (state.motion === 'horizontal' ? drift : 0), -.75, .75);
+    const gy = clamp(state.gy + (state.motion === 'vertical' ? drift : 0), -.65, .65);
+    const pw = Math.min(width * .63, (single ? 41.6 : 19.2) * state.pupil * (1 + .025 * Math.sin(animation * TAU)));
+    const ph = single ? 91.2 : 48;
+    const px = x + Math.round(gx * Math.max(0, (width - pw) / 2 - 3));
+    const py = y + Math.round(gy * (single ? 11 : 9));
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (state.shape === 'smile') {
+        ctx.strokeStyle = state.white;
+        ctx.lineWidth = Math.max(2, height * .14);
+        arc(ctx, x, y + 2, width * .78, height * .31);
+    } else {
+        capsule(ctx, x, y, width, height);
+        ctx.fillStyle = gradient(ctx, y, height, state.white, tint(state.white, .72));
+        ctx.fill();
+        ctx.strokeStyle = tint(state.iris, .65);
+        ctx.lineWidth = 1.45;
+        ctx.stroke();
+        ctx.clip();
+
+        const irisSize = single ? 108.8 : Math.min(width * .94, Math.max(32, eyeHeight * .98));
+        ellipse(ctx, px, py, irisSize, irisSize);
+        ctx.fillStyle = gradient(ctx, py, irisSize, tint(state.iris, .63), tint(state.iris, 1.28));
+        ctx.fill();
+        ctx.strokeStyle = tint(state.iris, .69);
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        if (state.symbol !== 'normal') {
+            drawSymbol(ctx, state.symbol, px, py, Math.min(width * .63, ph * .72), animation * 2);
+        } else {
+            if (state.shape === 'grin') {
+                ctx.strokeStyle = state.ink;
+                ctx.lineWidth = ph * .125;
+                arc(ctx, px, py + ph * .12, width * .48, ph * .16);
+            } else {
+                capsule(ctx, px, py, pw, ph);
+                ctx.fillStyle = gradient(ctx, py, ph, tint(state.ink, .76), tint(state.ink, 1.06));
+                ctx.fill();
+                ctx.strokeStyle = tint(state.iris, .52);
+                ctx.lineWidth = 1;
+                ctx.stroke();
+            }
+            ellipse(ctx, px - pw * .15, py - ph * .22, pw * .30, pw * .37);
+            ctx.fillStyle = '#f8ffffe8';
+            ctx.fill();
+            ellipse(ctx, px + pw * .19, py + ph * .18, pw * .14, pw * .14);
+            ctx.fillStyle = '#e0fff0a0';
+            ctx.fill();
+        }
+
+        if (state.tilt) {
+            const top = y - height / 2;
+            const slope = state.tilt * side * height * .32;
+            ctx.fillStyle = state.background;
+            ctx.beginPath();
+            ctx.moveTo(x - width / 2 - 1, top - 2);
+            ctx.lineTo(x + width / 2 + 1, top - 2);
+            ctx.lineTo(x + width / 2 + 1, top + Math.max(0, slope));
+            ctx.lineTo(x - width / 2 - 1, top + Math.max(0, -slope));
+            ctx.closePath();
+            ctx.fill();
+        }
+        if (state.shape === 'grin') {
+            ctx.strokeStyle = state.background;
+            ctx.lineWidth = Math.max(2, height * .18);
+            arc(ctx, x, y + height * .54, width, height * .12);
+        }
+    }
+    ctx.restore();
+    drawAccent(ctx, state, x, y, width, height, side, animation * 2);
+}
+
+function drawFrame(canvas, ctx, state, seconds) {
+    ctx.setTransform(canvas.width / FRAME_SIZE, 0, 0, canvas.height / FRAME_SIZE, 0, 0);
+    ctx.fillStyle = state.background;
+    ctx.fillRect(0, 0, FRAME_SIZE, FRAME_SIZE);
+    drawEye(ctx, state, seconds, false);
+    if (state.layout === 'dual') drawEye(ctx, state, seconds, true);
+}
+
+// GIF89a with a shared palette and transparent delta pixels. This also works
+// with the device decoder, which requires a global color table.
+const PALETTE_BITS = 6;
+const PALETTE_SIZE = 1 << PALETTE_BITS;
+const TRANSPARENT_INDEX = PALETTE_SIZE - 1;
+
+function rgb(pixels, offset) {
+    return (pixels[offset] << 16) | (pixels[offset + 1] << 8) | pixels[offset + 2];
+}
+
+function colorBox(colors) {
+    const min = [255, 255, 255];
+    const max = [0, 0, 0];
+    let weight = 0;
+    for (const color of colors) {
+        weight += color[3];
+        for (let channel = 0; channel < 3; channel++) {
+            min[channel] = Math.min(min[channel], color[channel]);
+            max[channel] = Math.max(max[channel], color[channel]);
+        }
+    }
+    const ranges = max.map((value, channel) => value - min[channel]);
+    const channel = ranges.indexOf(Math.max(...ranges));
+    return {colors, weight, channel, score: ranges[channel] * Math.sqrt(weight)};
+}
+
+function makePalette(frames, background) {
+    const counts = new Map();
+    const stride = frames.length <= 120 ? 4 : 16;
+    for (let i = 0; i < frames.length; i++) {
+        const frame = frames[i];
+        for (let offset = (i * 4) % stride; offset < frame.length; offset += stride) {
+            const color = rgb(frame, offset);
+            if (color !== background) counts.set(color, (counts.get(color) || 0) + 1);
+        }
+    }
+    const colors = Array.from(counts, ([color, count]) =>
+        [color >> 16, (color >> 8) & 255, color & 255, count]);
+    const boxes = colors.length ? [colorBox(colors)] : [];
+    while (boxes.length < PALETTE_SIZE - 2) {
+        const index = boxes.reduce((best, box, i) =>
+            box.score > (best < 0 ? 0 : boxes[best].score) ? i : best, -1);
+        if (index === -1) break;
+        const {colors, channel, weight} = boxes[index];
+        colors.sort((a, b) => a[channel] - b[channel]);
+        let split = 1;
+        let leftWeight = colors[0][3];
+        while (split < colors.length - 1 && leftWeight < weight / 2) {
+            leftWeight += colors[split++][3];
+        }
+        boxes.splice(index, 1, colorBox(colors.slice(0, split)), colorBox(colors.slice(split)));
+    }
+    const palette = [[background >> 16, (background >> 8) & 255, background & 255]];
+    for (const {colors, weight} of boxes) {
+        const sums = [0, 0, 0];
+        for (const [r, g, b, count] of colors) {
+            sums[0] += r * count;
+            sums[1] += g * count;
+            sums[2] += b * count;
+        }
+        palette.push(sums.map(sum => Math.round(sum / weight)));
+    }
+    return palette;
+}
+
+function indexFrame(frame, palette, cache) {
+    const indices = new Uint8Array(frame.length / 4);
+    for (let pixel = 0; pixel < indices.length; pixel++) {
+        const offset = pixel * 4;
+        const color = rgb(frame, offset);
+        let index = cache.get(color);
+        if (index === undefined) {
+            const r = frame[offset], g = frame[offset + 1], b = frame[offset + 2];
+            let best = Infinity;
+            for (let i = 0; i < palette.length; i++) {
+                const [pr, pg, pb] = palette[i];
+                const distance = (r - pr) ** 2 + (g - pg) ** 2 + (b - pb) ** 2;
+                if (distance < best) {
+                    best = distance;
+                    index = i;
+                }
+            }
+            cache.set(color, index);
+        }
+        indices[pixel] = index;
+    }
+    return indices;
+}
+
+function deltaRectangle(current, previous) {
+    if (!previous) return {x: 0, y: 0, w: FRAME_SIZE, h: FRAME_SIZE, pixels: current};
+    let left = FRAME_SIZE, top = FRAME_SIZE, right = -1, bottom = -1;
+    for (let i = 0; i < current.length; i++) {
+        if (current[i] === previous[i]) continue;
+        const x = i % FRAME_SIZE, y = Math.floor(i / FRAME_SIZE);
+        left = Math.min(left, x);
+        top = Math.min(top, y);
+        right = Math.max(right, x);
+        bottom = Math.max(bottom, y);
+    }
+    if (right < 0) return {x: 0, y: 0, w: 1, h: 1, pixels: Uint8Array.of(TRANSPARENT_INDEX)};
+    const w = right - left + 1, h = bottom - top + 1;
+    const pixels = new Uint8Array(w * h);
+    for (let row = 0; row < h; row++) {
+        const start = (top + row) * FRAME_SIZE + left;
+        for (let column = 0; column < w; column++) {
+            const i = start + column;
+            pixels[row * w + column] = current[i] === previous[i] ? TRANSPARENT_INDEX : current[i];
+        }
+    }
+    return {x: left, y: top, w, h, pixels};
+}
+
+function gifLzw(pixels) {
+    const clear = PALETTE_SIZE, end = clear + 1, first = end + 1;
+    let next = first, width = PALETTE_BITS + 1, packed = 0, bits = 0;
+    const bytes = [];
+    const dictionary = new Map();
+
+    function emit(code) {
+        packed |= code << bits;
+        bits += width;
+        while (bits >= 8) {
+            bytes.push(packed & 255);
+            packed >>>= 8;
+            bits -= 8;
+        }
+        // A decoder adds this dictionary entry after reading the current code.
+        if (next === (1 << width) && width < 12) width++;
+    }
+
+    emit(clear);
+    let prefix = pixels[0];
+    for (let i = 1; i < pixels.length; i++) {
+        const value = pixels[i];
+        const key = (prefix << PALETTE_BITS) | value;
+        const match = dictionary.get(key);
+        if (match !== undefined) {
+            prefix = match;
+            continue;
+        }
+        emit(prefix);
+        if (next < 4096) {
+            dictionary.set(key, next++);
+        } else {
+            emit(clear);
+            dictionary.clear();
+            width = PALETTE_BITS + 1;
+            next = first;
+        }
+        prefix = value;
+    }
+    emit(prefix);
+    emit(end);
+    if (bits) bytes.push(packed);
+    return bytes;
+}
+
+function nextTask() {
+    return new Promise(resolve => setTimeout(resolve, 0));
+}
+
+function frameCanvas() {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = FRAME_SIZE;
+    return canvas;
+}
+
+async function decodeImport(file, report) {
+    if (file.size < 13 || file.size > 16 * 1024 * 1024) {
+        throw new Error('请选择不超过 16 MB 的 GIF。');
+    }
+    if (!window.ImageDecoder || !await ImageDecoder.isTypeSupported('image/gif')) {
+        throw new Error('此浏览器无法解码 GIF，请使用新版 Chrome 或 Edge。');
+    }
+    const input = await file.arrayBuffer();
+    const signature = String.fromCharCode(...new Uint8Array(input, 0, 6));
+    if (signature !== 'GIF89a' && signature !== 'GIF87a') throw new Error('该文件不是 GIF。');
+    const header = new DataView(input);
+    const width = header.getUint16(6, true), height = header.getUint16(8, true);
+    if (!width || !height || width > 2048 || height > 2048) {
+        throw new Error('GIF 每边需在 1～2048 像素内。');
+    }
+    const canvas = frameCanvas();
+    const ctx = canvas.getContext('2d', {alpha: false, willReadFrequently: true});
+    const scale = FRAME_SIZE / Math.max(width, height);
+    const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
+    const x = Math.floor((FRAME_SIZE - w) / 2), y = Math.floor((FRAME_SIZE - h) / 2);
+    const decoder = new ImageDecoder({data: input, type: 'image/gif', preferAnimation: true});
+    try {
+        await decoder.tracks.ready;
+        await decoder.completed;
+        const count = decoder.tracks.selectedTrack?.frameCount;
+        if (!count || count > 600) throw new Error('请选择 1～600 帧的 GIF。');
+        const frames = [];
+        const delays = [];
+        const ends = [];
+        let total = 0;
+        for (let i = 0; i < count; i++) {
+            const {image} = await decoder.decode({frameIndex: i});
+            try {
+                const delay = Math.max(2, Math.round((image.duration || 100000) / 10000));
+                total += delay;
+                if (total > 6000) throw new Error('请选择单轮不超过 60 秒的 GIF。');
+                ctx.fillStyle = '#000000';
+                ctx.fillRect(0, 0, FRAME_SIZE, FRAME_SIZE);
+                ctx.drawImage(image, x, y, w, h);
+                frames.push(ctx.getImageData(0, 0, FRAME_SIZE, FRAME_SIZE).data);
+                delays.push(delay);
+                ends.push(total / 100);
+            } finally {
+                image.close();
+            }
+            if (i % 8 === 0) report(Math.round(100 * i / count));
+        }
+        return {frames, delays, ends, duration: total / 100, width, height};
+    } finally {
+        decoder.close();
+    }
+}
+
+async function encodeGif(state, report, clip = imported) {
+    if (clip) return encodeFrames(clip.frames, clip.delays, 0, report);
+    const frameCount = Math.round(state.duration * state.fps);
+    const canvas = frameCanvas();
+    const ctx = canvas.getContext('2d', {alpha: false, willReadFrequently: true});
+    const frames = [];
+    const background = Number.parseInt(state.background.slice(1), 16);
+
+    for (let i = 0; i < frameCount; i++) {
+        drawFrame(canvas, ctx, state, i / state.fps);
+        frames.push(ctx.getImageData(0, 0, FRAME_SIZE, FRAME_SIZE).data);
+        if (i % 8 === 0) {
+            report(Math.round(50 * i / frameCount));
+            await nextTask();
+        }
+    }
+
+    const delay = Math.round(100 / state.fps);
+    return encodeFrames(frames, new Array(frameCount).fill(delay), background,
+        progress => report(50 + Math.round(progress / 2)));
+}
+
+async function encodeFrames(frames, delays, background, report) {
+    const palette = makePalette(frames, background);
+    const cache = new Map([[background, 0]]);
+    const bytes = [];
+    const word = value => bytes.push(value & 255, value >> 8);
+    const ascii = text => bytes.push(...Array.from(text, ch => ch.charCodeAt(0)));
+
+    ascii('GIF89a');
+    word(FRAME_SIZE);
+    word(FRAME_SIZE);
+    bytes.push(0x80 | 0x70 | (PALETTE_BITS - 1), 0, 0);
+    for (let i = 0; i < PALETTE_SIZE; i++) bytes.push(...(palette[i] ?? [0, 0, 0]));
+    bytes.push(0x21, 0xff, 11);
+    ascii('NETSCAPE2.0');
+    bytes.push(3, 1, 0, 0, 0); // Loop forever.
+
+    let previous = null;
+    for (let i = 0; i < frames.length; i++) {
+        const indices = indexFrame(frames[i], palette, cache);
+        const {x, y, w, h, pixels} = deltaRectangle(indices, previous);
+
+        bytes.push(0x21, 0xf9, 4, previous ? 5 : 4);
+        word(delays[i]);
+        bytes.push(TRANSPARENT_INDEX, 0, 0x2c);
+        for (const value of [x, y, w, h]) word(value);
+        bytes.push(0, PALETTE_BITS);
+        const compressed = gifLzw(pixels);
+        for (let j = 0; j < compressed.length; j += 255) {
+            const block = compressed.slice(j, j + 255);
+            bytes.push(block.length, ...block);
+        }
+        bytes.push(0);
+        previous = indices;
+        if (i % 8 === 0) {
+            report(Math.round(100 * i / frames.length));
+            await nextTask();
+        }
+    }
+
+    bytes.push(0x3b);
+    report(100);
+    return new Blob([new Uint8Array(bytes)], {type: 'image/gif'});
+}
+
+const preview = $('preview');
+const previewContext = preview.getContext('2d', {alpha: false});
+const importCanvas = frameCanvas();
+const importContext = importCanvas.getContext('2d');
+const controls = Object.create(null);
+let state = {...DEFAULTS};
+let imported = null;
+let templateName = '';
+let busy = false;
+let playing = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+let position = 0;
+let lastFrameTime = null;
+let frameRequest = 0;
+
+function updatePreview(now) {
+    const duration = imported?.duration ?? state.duration;
+    if (playing && lastFrameTime !== null) {
+        position = (position + (now - lastFrameTime) / 1000) % duration;
+    }
+    lastFrameTime = playing ? now : null;
+    if (imported) {
+        const index = imported.ends.findIndex(end => end > position);
+        const pixels = imported.frames[index === -1 ? imported.frames.length - 1 : index];
+        importContext.putImageData(new ImageData(pixels, FRAME_SIZE, FRAME_SIZE), 0, 0);
+        previewContext.resetTransform();
+        previewContext.drawImage(importCanvas, 0, 0, preview.width, preview.height);
+    } else {
+        const frame = Math.floor(position * state.fps) / state.fps;
+        drawFrame(preview, previewContext, state, frame);
+    }
+    $('seek').value = Math.round(position / duration * 1000);
+    $('time').value = position.toFixed(2) + ' 秒';
+    frameRequest = playing ? requestAnimationFrame(updatePreview) : 0;
+}
+
+function redraw() {
+    if (!frameRequest) frameRequest = requestAnimationFrame(updatePreview);
+}
+
+function setStatus(text, error = false) {
+    $('status').textContent = text;
+    $('status').dataset.error = String(error);
+}
+
+function setUsbStatus(text, error = false) {
+    $('usb-status').textContent = text;
+    $('usb-status').dataset.error = String(error);
+}
+
+function setBusy(value) {
+    busy = value;
+    for (const id of ['download', 'import-gif', 'template-mode', 'usb-refresh', 'usb-device', 'usb-target']) {
+        $(id).disabled = busy;
+    }
+    updateUsbButtons();
+}
+
+function updateUsbButtons() {
+    const enabled = !busy && Boolean($('usb-device').value);
+    $('usb-flash').disabled = !enabled;
+    $('usb-restore').disabled = !enabled;
+}
+
+function showMode() {
+    $('import-details').hidden = !imported;
+    $('template-mode').hidden = !imported;
+    $('template-controls').hidden = Boolean(imported);
+    position = 0;
+    lastFrameTime = null;
+    redraw();
+}
+
+function updateControls() {
+    for (const [key, input] of Object.entries(controls)) {
+        input.value = state[key];
+        if (RANGES[key]) input.previousElementSibling.querySelector('output').value = state[key].toFixed(2);
+    }
+    for (const key of ['rw', 'rh']) {
+        controls[key].closest('label').hidden = state.layout === 'single';
+    }
+    $('play').textContent = playing ? '暂停' : '播放';
+    redraw();
+}
+
+function setPreset(name, reset = false) {
+    const layout = state.layout;
+    const animation = reset ? {} : {duration: state.duration, fps: state.fps};
+    const look = name === 'happy'
+        ? (layout === 'single' ? {shape: 'grin'} : {shape: 'smile', lh: .67, rh: .67})
+        : PRESETS[name][1];
+    state = {...DEFAULTS, ...look, ...animation, layout};
+    $('filename').value = 'cat_eye_' + name;
+    $('usb-target').value = name;
+    position = 0;
+    lastFrameTime = null;
+    setStatus('');
+    updateControls();
+}
+
+for (const [name, [label]] of Object.entries(PRESETS)) {
+    $('preset').add(new Option(label + ' · ' + name, name));
+    $('usb-target').add(new Option(label + ' · ' + name, name));
+}
+for (const [key, [label, min, max]] of Object.entries(RANGES)) {
+    const row = document.createElement('label');
+    row.className = 'field';
+    row.innerHTML = '<span class="row between"><span></span><output></output></span>';
+    row.querySelector('span > span').textContent = label;
+    const input = document.createElement('input');
+    input.type = 'range';
+    input.min = min;
+    input.max = max;
+    input.step = '.01';
+    input.dataset.key = key;
+    input.setAttribute('aria-label', label);
+    row.append(input);
+    $('sliders').append(row);
+}
+for (const [key, label] of Object.entries(COLORS)) {
+    const row = document.createElement('label');
+    row.textContent = label;
+    const input = document.createElement('input');
+    input.type = 'color';
+    input.dataset.key = key;
+    row.append(input);
+    $('colors').append(row);
+}
+for (const input of document.querySelectorAll('[data-key]')) {
+    const key = input.dataset.key;
+    controls[key] = input;
+    input.addEventListener('input', () => {
+        state[key] = typeof DEFAULTS[key] === 'number' ? Number(input.value) : input.value;
+        if (key === 'duration') position %= state.duration;
+        updateControls();
+    });
+}
+
+function setPlaying(enabled) {
+    playing = enabled;
+    lastFrameTime = null;
+    updateControls();
+}
+
+$('preset').addEventListener('change', () => setPreset($('preset').value));
+$('reset').addEventListener('click', () => setPreset($('preset').value, true));
+$('round').addEventListener('change', () => preview.classList.toggle('round', $('round').checked));
+$('play').addEventListener('click', () => setPlaying(!playing));
+$('seek').addEventListener('input', () => {
+    const duration = imported?.duration ?? state.duration;
+    const lastFrame = imported ? duration - .001 : duration - 1 / state.fps;
+    position = Math.min(lastFrame, Number($('seek').value) / 1000 * duration);
+    setPlaying(false);
+});
+
+function filenameStem(value) {
+    const cleaned = value.trim().replace(/\.(gif|json)$/i, '')
+        .replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/[. ]+$/, '');
+    if (!cleaned) return 'cat_eye_' + $('preset').value;
+    return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])($|\.)/i.test(cleaned) ? '_' + cleaned : cleaned;
+}
+
+function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+$('import-gif').addEventListener('click', () => $('gif-file').click());
+$('gif-file').addEventListener('change', async event => {
+    const input = event.target;
+    const file = input.files[0];
+    input.value = '';
+    if (!file || busy) return;
+    setBusy(true);
+    setStatus('正在读取 GIF…');
+    try {
+        const clip = await decodeImport(file, progress => setStatus('正在读取 GIF… ' + progress + '%'));
+        if (!imported) templateName = $('filename').value;
+        imported = clip;
+        const name = filenameStem(file.name);
+        $('filename').value = name;
+        const matchingTarget = name.replace(/^cat_eye_/, '');
+        if (Object.hasOwn(PRESETS, matchingTarget)) $('usb-target').value = matchingTarget;
+        $('import-summary').textContent =
+            `${clip.width} × ${clip.height} → 160 × 160 · ${clip.frames.length} 帧 · ${clip.duration.toFixed(2)} 秒`;
+        showMode();
+        setStatus('GIF 已导入，可预览或下载。');
+    } catch (error) {
+        setStatus('无法导入。' + error.message, true);
+    } finally {
+        setBusy(false);
+    }
+});
+
+$('template-mode').addEventListener('click', () => {
+    imported = null;
+    $('filename').value = templateName || 'cat_eye_' + $('preset').value;
+    $('usb-target').value = $('preset').value;
+    showMode();
+    setStatus('');
+});
+
+$('download').addEventListener('click', async () => {
+    if (busy) return;
+    const name = filenameStem($('filename').value) + '.gif';
+    setBusy(true);
+    try {
+        const gif = await encodeGif({...state}, progress => setStatus('正在生成 GIF… ' + progress + '%'));
+        downloadBlob(gif, name);
+        setStatus(name + ' · ' + (gif.size / 1024).toFixed(1) + ' KB');
+    } catch (error) {
+        console.error(error);
+        setStatus('生成失败，请重试。', true);
+    } finally {
+        setBusy(false);
+    }
+});
+
+async function usbRequest(url, options) {
+    if (window.oneGDesktopBridge) {
+        const bridge = await window.oneGDesktopBridge;
+        const path = new URL(url, 'http://localhost');
+        const serial = path.searchParams.get('serial');
+        let method;
+        let args = [];
+        if (path.pathname === '/api/devices') method = 'devices';
+        if (path.pathname === '/api/status') method = 'status';
+        if (path.pathname === '/api/restore') {
+            method = 'restore';
+            args = [serial];
+        }
+        if (path.pathname === '/api/flash') {
+            method = 'flash';
+            const dataUrl = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = () => reject(reader.error);
+                reader.readAsDataURL(options.body);
+            });
+            args = [serial, path.searchParams.get('target'), dataUrl.split(',', 2)[1]];
+        }
+        if (!method) throw new Error('USB 请求无效。');
+        const data = await new Promise(resolve => bridge[method](...args, result => resolve(JSON.parse(result))));
+        if (data.error && !Object.hasOwn(data, 'running')) throw new Error(data.error);
+        return data;
+    }
+    const response = await fetch(url, options);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'USB 请求失败。');
+    return data;
+}
+
+async function refreshUsb(initial = false) {
+    try {
+        const devices = await usbRequest('/api/devices');
+        if (!Array.isArray(devices)) throw new Error('USB 启动器响应无效。');
+        const selector = $('usb-device');
+        const selected = selector.value;
+        selector.replaceChildren();
+        selector.add(new Option(devices.length ? '选择设备' : '未检测到 USB 设备', ''));
+        for (const {serial, port} of devices) {
+            selector.add(new Option(port + ' · ' + serial, serial));
+        }
+        selector.value = devices.some(device => device.serial === selected) ? selected :
+            devices.length === 1 ? devices[0].serial : '';
+        $('usb-controls').hidden = false;
+        $('usb-offline').hidden = true;
+        updateUsbButtons();
+        setUsbStatus(devices.length ? '' : '接上 USB 数据线后刷新设备列表。');
+    } catch (error) {
+        if (!initial || window.oneGDesktopBridge) setUsbStatus(error.message, true);
+    }
+}
+
+async function usbJob(restore) {
+    if (busy || !$('usb-device').value) return;
+    const selector = $('usb-device');
+    const target = $('usb-target').value;
+    const port = selector.selectedOptions[0].textContent;
+    const action = restore ? '恢复上一次资源备份' : `替换表情 ${target}`;
+    if (!window.confirm(`设备 ${port}\n${action}，完成后设备会重启。`)) return;
+    const query = new URLSearchParams({serial: selector.value, target});
+    setBusy(true);
+    try {
+        const body = restore ? undefined : await encodeGif({...state}, progress =>
+            setUsbStatus('正在生成 GIF… ' + progress + '%'));
+        const {id} = await usbRequest('/api/' + (restore ? 'restore' : 'flash') + '?' + query, {
+            method: 'POST', body,
+        });
+        while (true) {
+            const job = await usbRequest('/api/status');
+            if (job.id !== id) throw new Error('USB 任务已变化，请检查设备。');
+            setUsbStatus(job.running ? job.message + ' ' + job.percent + '%' : job.message, job.error);
+            if (!job.running) break;
+            await new Promise(resolve => setTimeout(resolve, 600));
+        }
+    } catch (error) {
+        setUsbStatus(error.message, true);
+    } finally {
+        setBusy(false);
+    }
+}
+
+$('usb-device').addEventListener('change', updateUsbButtons);
+$('usb-refresh').addEventListener('click', () => refreshUsb());
+$('usb-flash').addEventListener('click', () => usbJob(false));
+$('usb-restore').addEventListener('click', () => usbJob(true));
+
+$('save-settings').addEventListener('click', () => {
+    const name = filenameStem($('filename').value);
+    const data = {format: SETTINGS_FORMAT, version: 1, preset: $('preset').value, name, state};
+    downloadBlob(new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'}), name + '.json');
+    setStatus('已导出可再次编辑的参数。');
+});
+$('open-settings').addEventListener('click', () => $('settings-file').click());
+$('settings-file').addEventListener('change', async event => {
+    const input = event.target;
+    const file = input.files[0];
+    input.value = '';
+    if (!file) return;
+    try {
+        if (file.size > 32768) throw new Error('Setting file too large');
+        const data = JSON.parse(await file.text());
+        if (data.format !== SETTINGS_FORMAT || data.version !== 1 ||
+            !Object.hasOwn(PRESETS, data.preset) || typeof data.name !== 'string' ||
+            !data.state || typeof data.state !== 'object') throw new Error('Unknown format');
+
+        const loaded = {};
+        for (const [key, control] of Object.entries(controls)) {
+            const value = data.state[key];
+            if (RANGES[key]) {
+                const [, min, max] = RANGES[key];
+                if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+                    throw new Error('Invalid range: ' + key);
+                }
+            } else if (COLORS[key]) {
+                if (typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value)) {
+                    throw new Error('Invalid color: ' + key);
+                }
+            } else if (!Array.from(control.options).some(option =>
+                value === (typeof DEFAULTS[key] === 'number' ? Number(option.value) : option.value))) {
+                throw new Error('Invalid option: ' + key);
+            }
+            loaded[key] = value;
+        }
+        state = loaded;
+        $('preset').value = data.preset;
+        $('usb-target').value = data.preset;
+        $('filename').value = filenameStem(data.name.slice(0, 64));
+        position = 0;
+        lastFrameTime = null;
+        updateControls();
+        setStatus('已载入参数。');
+    } catch (error) {
+        console.warn(error);
+        setStatus('无法读取参数，请选择由本工具保存的 JSON 文件。', true);
+    }
+});
+
+updateControls();
+if (window.oneGDesktopBridge) {
+    $('usb-controls').hidden = false;
+    $('usb-offline').hidden = true;
+    updateUsbButtons();
+}
+if (window.oneGDesktopBridge || (location.protocol === 'http:' && location.hostname === '127.0.0.1')) {
+    refreshUsb(true);
+}
+</script>
+</body>
+</html>

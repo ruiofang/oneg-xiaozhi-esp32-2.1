@@ -1,0 +1,40 @@
+# ONE-G S3CAM V2.1 USB 批量烧录
+
+需要单独更换动态猫眼 GIF 时，使用 [ONE-G 猫眼 GIF 桌面应用](eye_gif_desktop.md)。
+
+适用板型为 **ONE-G S3CAM 4G V2.1（ESP32-S3，16 MB Flash）**。使用板子的原生 USB-C 下载口，支持给空白板写入完整固件，也支持给同分区布局的设备更新。
+
+## 使用
+
+1. 在 Linux 桌面解压工具包，打开终端进入解压目录，运行 `bash start.sh`。默认选中包内的 `build/xiaozhi.bin`。在工程内运行 `bash scripts/one_g_batch_flash/start.sh` 会选中工程的 `build/xiaozhi.bin`。
+2. 点 **选择文件** 可直接选发布的 OTA `.bin`。工具读取设备分区表，写入备用 OTA 槽，校验后更新启动槽位，保留原应用、NVS 和资源包。空白板首次烧录请选择完整编译目录，或选择其中的 `xiaozhi.bin` 或 `xiaozhi.elf`。选 ELF 时，工具会核对同目录 BIN 里记录的 ELF SHA-256。完整编译目录有标准的 Bootloader、分区表、初始 OTA 数据及资源文件即可烧录，`flasher_args.json` 可选。开始批次时会复制一份固件，确保整批使用同一套文件。默认并行数为 4，可设 1 至 16。
+3. 插上本型号设备后，列表会显示已连接设备。选中设备并点 **烧录所选**，可直接提交任务。按住 Ctrl 或 Shift 可多选。需要边插边烧时，点 **开始自动烧录**，之后插入的设备自动排队。开启自动烧录时已经连接的设备继续显示，可随时手动选中烧录。
+4. 每台显示独立的 MAC、串口、进度和结果。窄窗口可横向滚动设备表格，选中一台设备可在表格下方滚动查看完整结果。**校验通过** 表示工具收到所有段的 Flash 哈希校验结果，并已发送重启。看到结果后可拔下设备并插下一台。同一批次以 MAC 去重，串口改名或烧录后 USB 重新枚举时仍按同一台处理。
+5. 失败时修正连接，再选中该设备点 **烧录所选** 即可重试。点 **停止自动烧录** 后，已排队的设备继续，结束后可更换固件并开始新批次。**打开日志** 可查看每台设备的日志和批次 CSV 结果。
+
+按住 **BOOT** 上电或复位，USB 串口出现后松开 **BOOT**，然后在列表中选中设备烧录。工具会先探测 ROM 下载模式，探测到后直接连接。普通开机的设备可由工具自动切入下载模式。校验完成后使用看门狗复位，让芯片重新采样 BOOT 引脚以正常启动。
+
+自动烧录会等新插入的 USB 串口稳定后再连接。写入前如果握手超时，工具会按同一个 MAC 重新识别串口并重试一次。连接状态会显示探测、自动复位或重试。最终仍失败时，可按 BOOT 上电后选择该设备重新烧录。
+
+两种烧录都保留 NVS 的 Wi-Fi、舵机及其他保存设置。工具会检查目标芯片、Flash 容量及 USB 序列号，USB 标识无法区分使用相同芯片的其他板型，因此烧录期间只插目标板。成功状态对应写入校验和重启指令，设备启动后的业务功能需在板上确认。
+
+在工程根目录可用命令行预选文件。加 `--check` 可先查看固件摘要以及烧录方式。
+
+```sh
+bash scripts/one_g_batch_flash/start.sh --firmware build/xiaozhi.elf
+bash scripts/one_g_batch_flash/start.sh --firmware releases/ota/xiaozhi-v2.1.2.bin --check
+```
+
+## Linux 环境
+
+本机已有兼容 ESP-IDF Python 环境时，启动脚本会自动使用。新工位需要 Python 3.10 或更高版本及 Tkinter。Ubuntu/Debian 的 Tkinter 和虚拟环境包分别为 `python3-tk` 和 `python3-venv`。首次设置可在工具目录运行：
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+bash start.sh
+```
+
+如提示无法访问 `/dev/ttyACM*`，关闭占用该串口的监视器，然后检查当前用户是否有串口读写权限。多个设备接在一个集线器上时，使用带独立电源的 USB 集线器。其他 USB 转串口芯片需要对应板型的独立配置。
+
+Espressif 文档说明了原生 USB 自动下载、下载模式的复位行为及 USB 序列号。 [USB Serial/JTAG 控制台](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-guides/usb-serial-jtag-console.html) · [esptool v4 高级选项](https://docs.espressif.com/projects/esptool/en/release-v4/esp32s3/esptool/advanced-options.html) · [设备 USB 序列号](https://docs.espressif.com/projects/esp-iot-solution/en/latest/usb/usb_overview/usb_device_const_COM.html)

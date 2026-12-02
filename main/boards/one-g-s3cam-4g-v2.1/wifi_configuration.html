@@ -1,0 +1,2550 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>ONE-G · Network Configuration</title>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="referrer no-referrer">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <style type="text/css">
+        /* ========== Base Styles ========== */
+        html {
+            scrollbar-gutter: stable;
+            scroll-padding-bottom: 80px;
+        }
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 0;
+            background-color: #f0f0f0;
+        }
+
+        /* ========== Form Elements ========== */
+        label {
+            display: block;
+            margin-bottom: 5px;
+        }
+        input {
+            width: 100%;
+            font: inherit;
+            padding: 5px;
+            box-sizing: border-box;
+            border: 1px solid #ccc;
+            border-radius: 3px;
+        }
+        input[type="submit"] {
+            background-color: #007bff;
+            color: #fff;
+            border: none;
+            border-radius: 3px;
+            padding: 10px;
+            cursor: pointer;
+        }
+        input[type="submit"]:hover {
+            background-color: #0056b3;
+        }
+        input[type="submit"]:disabled {
+            background-color: #ccc;
+            cursor: not-allowed;
+        }
+        #button {
+            touch-action: manipulation;
+        }
+        .password-field {
+            display: flex;
+            gap: 8px;
+        }
+        .password-field input {
+            min-width: 0;
+        }
+        .password-field button, #wifi-restart-retry {
+            min-height: 44px;
+            padding: 6px 10px;
+            border: 1px solid #aaa;
+            border-radius: 5px;
+            background: #fff;
+            color: #222;
+            font: inherit;
+        }
+        .password-field button {
+            flex: none;
+        }
+        select {
+            max-width: 100%;
+            min-width: 0;
+        }
+        #doll-form fieldset {
+            border: 0;
+            margin: 0;
+            padding: 0;
+            min-width: 0;
+        }
+        .doll-fields {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(min(100%, 125px), 1fr));
+            gap: 10px;
+        }
+        .doll-channel {
+            margin: 12px 0;
+            padding: 8px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+        }
+        .doll-channel summary {
+            margin-bottom: 6px;
+            cursor: pointer;
+        }
+        .doll-fields select {
+            width: 100%;
+            padding: 5px;
+        }
+        .doll-fields input[type="checkbox"] {
+            width: auto;
+        }
+        #remember_bssid, #sleep_mode {
+            width: auto;
+        }
+        #firmware-browser-link {
+            overflow-wrap: anywhere;
+        }
+        #firmware-file {
+            padding: 9px;
+        }
+        #firmware-file:not(:disabled) {
+            cursor: pointer;
+        }
+
+        /* ========== AP List Styles ========== */
+        #ap_list {
+            margin-top: 20px;
+            border-top: 1px solid #ccc;
+            padding-top: 10px;
+        }
+        #ap_list .scanning {
+            font-style: italic;
+            color: #666;
+        }
+        #ap_list button {
+            display: block;
+            width: 100%;
+            padding: 8px 0;
+            border: 0;
+            background: none;
+            text-align: left;
+            cursor: pointer;
+            color: #007bff;
+        }
+        #ap_list button[aria-pressed="true"] {
+            font-weight: bold;
+        }
+
+        #saved_list {
+            height: 5.5rem;
+            margin: 0;
+            padding: 0;
+            list-style: none;
+            overflow-y: auto;
+            overscroll-behavior: contain;
+            background: #f5f6f7;
+            border-radius: 4px;
+        }
+        #saved_list li {
+            min-height: 2.75rem;
+            box-sizing: border-box;
+            padding: 4px 8px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        #saved_list li + li {
+            box-shadow: inset 0 1px #ddd;
+        }
+        #saved_list .saved-name {
+            flex: 1;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        #saved_list button {
+            flex: none;
+            min-width: 2.25rem;
+            min-height: 2.25rem;
+            cursor: pointer;
+        }
+
+        /* ========== Container ========== */
+        .container {
+            box-sizing: border-box;
+            width: 100%;
+            max-width: 530px;
+            margin: 0 auto;
+            padding: clamp(8px, 3vw, 15px);
+        }
+
+        /* ========== Language Switcher ========== */
+        .language-switch {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 10px;
+        }
+        .language-switch h1 {
+            margin: 0;
+            font-size: 1.25rem;
+        }
+        .language-switch select {
+            padding: 5px;
+            border-radius: 3px;
+            border: 1px solid #ccc;
+        }
+
+        /* ========== Tab Styles ========== */
+        .tabs {
+            display: grid;
+            gap: 6px;
+            margin-bottom: 8px;
+        }
+        .tab-row {
+            display: flex;
+            gap: 6px;
+        }
+        .tab-row[hidden],
+        .tab[hidden] {
+            display: none;
+        }
+        .tab {
+            flex: 1 1 0;
+            min-width: 0;
+            min-height: 44px;
+            white-space: normal;
+            overflow-wrap: anywhere;
+            padding: 6px;
+            font: inherit;
+            line-height: 1.2;
+            color: inherit;
+            cursor: pointer;
+            border: 1px solid #ccc;
+            border-radius: 5px;
+            background-color: #fff;
+        }
+        .tab.active {
+            color: #004999;
+            border-color: #337ab7;
+            background-color: #e8f2ff;
+        }
+        .tab:disabled {
+            color: #666;
+            cursor: default;
+        }
+        @media (min-width: 530px) {
+            .tabs {
+                display: flex;
+            }
+            .tab-row {
+                display: contents;
+            }
+        }
+        .tab-content {
+            display: none;
+            border: 1px solid #ccc;
+            padding: clamp(10px, 4vw, 20px);
+            overflow-wrap: anywhere;
+            background-color: #fff;
+            border-radius: 5px;
+        }
+        .tab-content.active {
+            display: block;
+        }
+
+        .portal-actions {
+            position: sticky;
+            bottom: 0;
+            z-index: 10;
+            padding: 8px 0 max(8px, env(safe-area-inset-bottom));
+            background-color: #f0f0f0;
+        }
+        .portal-action-buttons {
+            display: flex;
+            gap: 8px;
+        }
+        .portal-action-buttons button {
+            flex: 1 1 0;
+            min-width: 0;
+            min-height: 44px;
+            padding: 8px;
+            border: 1px solid #aaa;
+            border-radius: 5px;
+            background: #fff;
+            color: #222;
+            overflow-wrap: anywhere;
+            font: inherit;
+            cursor: pointer;
+        }
+        .portal-action-buttons button[type="submit"] {
+            background: #007bff;
+            border-color: #007bff;
+            color: #fff;
+        }
+        .portal-action-buttons button:disabled {
+            background: #e2e2e2;
+            border-color: #ccc;
+            color: #555;
+            cursor: not-allowed;
+        }
+        #portal-action-status {
+            margin: 0 0 6px;
+            overflow-wrap: anywhere;
+        }
+        #portal-action-status:empty {
+            margin: 0;
+        }
+
+        /* ========== Toast Message Styles ========== */
+        .toast {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background-color: rgba(0, 0, 0, 0.8);
+            color: white;
+            padding: 15px 30px;
+            border-radius: 8px;
+            z-index: 1000;
+            opacity: 0;
+            transition: opacity 0.3s ease-in-out;
+            min-width: 200px;
+            text-align: center;
+        }
+        .toast.show {
+            opacity: 1;
+        }
+
+        /* ========== Loading Spinner Styles ========== */
+        .loading-overlay {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.5);
+            z-index: 2000;
+            justify-content: center;
+            align-items: center;
+        }
+        .loading-overlay.show {
+            display: flex;
+        }
+        .loading-overlay.complete .loading-spinner {
+            display: none;
+        }
+        .loading-spinner {
+            width: 60px;
+            height: 60px;
+            border: 6px solid rgba(255, 255, 255, 0.3);
+            border-top-color: #ffffff;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+        .loading-content {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 20px;
+            margin: 16px;
+            text-align: center;
+        }
+        .loading-overlay.complete .loading-content {
+            max-width: 360px;
+            padding: 24px;
+            border-radius: 8px;
+            background: #fff;
+        }
+        .loading-overlay.complete .loading-text {
+            color: #17653b;
+        }
+        .loading-text {
+            color: white;
+            font-size: 18px;
+            font-weight: bold;
+        }
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+    <!-- Toast notification -->
+    <div class="toast" id="toast"></div>
+    
+    <!-- Loading overlay -->
+    <div class="loading-overlay" id="loadingOverlay">
+        <div class="loading-content">
+            <div class="loading-spinner"></div>
+            <div class="loading-text" role="status">Connecting...</div>
+            <button type="button" id="wifi-restart-retry" hidden>Retry restart</button>
+        </div>
+    </div>
+    
+    <div class="container">
+    <!-- Language switcher -->
+    <div class="language-switch">
+        <h1>ONE-G</h1>
+        <select id="language" onchange="changeLanguage()">
+            <option value="ar-SA">العربية</option>
+            <option value="bg-BG">Български</option>
+            <option value="ca-ES">Català</option>
+            <option value="cs-CZ">Čeština</option>
+            <option value="da-DK">Dansk</option>
+            <option value="de-DE">Deutsch</option>
+            <option value="el-GR">Ελληνικά</option>
+            <option value="en-US">English</option>
+            <option value="es-ES">Español</option>
+            <option value="fa-IR">فارسی</option>
+            <option value="fi-FI">Suomi</option>
+            <option value="fil-PH">Filipino</option>
+            <option value="fr-FR">Français</option>
+            <option value="he-IL">עברית</option>
+            <option value="hi-IN">हिन्दी</option>
+            <option value="hr-HR">Hrvatski</option>
+            <option value="hu-HU">Magyar</option>
+            <option value="id-ID">Bahasa Indonesia</option>
+            <option value="it-IT">Italiano</option>
+            <option value="ja-JP">日本語</option>
+            <option value="ko-KR">한국어</option>
+            <option value="ms-MY">Bahasa Melayu</option>
+            <option value="nb-NO">Norsk</option>
+            <option value="nl-NL">Nederlands</option>
+            <option value="pl-PL">Polski</option>
+            <option value="pt-PT">Português</option>
+            <option value="ro-RO">Română</option>
+            <option value="ru-RU">Русский</option>
+            <option value="sk-SK">Slovenčina</option>
+            <option value="sl-SI">Slovenščina</option>
+            <option value="sr-RS">Српски</option>
+            <option value="sv-SE">Svenska</option>
+            <option value="th-TH">ไทย</option>
+            <option value="tr-TR">Türkçe</option>
+            <option value="uk-UA">Українська</option>
+            <option value="vi-VN">Tiếng Việt</option>
+            <option value="zh-CN">简体中文</option>
+            <option value="zh-TW">繁體中文</option>
+        </select>
+    </div>
+    
+    <!-- Tabs -->
+    <div class="tabs">
+        <div class="tab-row">
+            <button type="button" class="tab active" aria-controls="wifi-tab" aria-pressed="true" onclick="switchTab('wifi')" data-lang="wifi_tab">Wi-Fi Config</button>
+            <button type="button" class="tab" aria-controls="advanced-tab" aria-pressed="false" onclick="switchTab('advanced')" data-lang="advanced_tab">Advanced</button>
+            <button type="button" class="tab" aria-controls="firmware-tab" aria-pressed="false" onclick="switchTab('firmware')" data-lang="firmware_tab">Firmware</button>
+        </div>
+        <div class="tab-row" @ONE_G_OPTIONAL_TAB_ROW_HIDDEN@>
+            <button type="button" class="tab" id="doll-tab-button" aria-controls="doll-tab" aria-pressed="false" onclick="switchTab('doll')" @ONE_G_DOLL_TAB_HIDDEN@ disabled>玩偶舵机</button>
+            <button type="button" class="tab" id="wake-word-tab-button" aria-controls="wake-word-tab" aria-pressed="false" onclick="switchTab('wake-word')" data-lang="wake_word_tab" @ONE_G_WAKE_WORD_TAB_HIDDEN@ disabled>自定义唤醒词</button>
+        </div>
+    </div>
+
+    <!-- Wi-Fi Configuration Tab -->
+    <div id="wifi-tab" class="tab-content active">
+        <section aria-labelledby="saved-wifi-title">
+            <h3 id="saved-wifi-title" data-lang="saved_wifi">Saved Wi-Fi</h3>
+            <ul id="saved_list" tabindex="0" aria-labelledby="saved-wifi-title">
+                <li role="status" data-lang="saved_loading">Loading saved networks…</li>
+            </ul>
+        </section>
+        <!-- New Wi-Fi Connection -->
+        <div>
+            <h3 data-lang="new_wifi">New Wi-Fi</h3>
+            <p class="error" style="color: #b42318;" id="error" role="alert"></p>
+            <form id="wifiForm" action="/submit" method="post">
+                <p>
+                    <label for="ssid">SSID:</label>
+                    <input type="text" id="ssid" name="ssid" required readonly>
+                </p>
+                <div>
+                    <label for="password" data-lang="password">Password:</label>
+                    <div class="password-field">
+                        <input type="password" id="password" name="password" aria-describedby="error">
+                        <button type="button" id="password-visibility" aria-controls="password">Show password</button>
+                    </div>
+                </div>
+            </form>
+            <p>
+                <button type="button" id="scan-refresh" data-lang="scan_refresh">Refresh Wi-Fi list</button>
+                <span id="scan-status" role="status"></span>
+            </p>
+            <div id="ap_list"></div>
+        </div>
+    </div>
+
+    <!-- Advanced Configuration Tab -->
+    <div id="advanced-tab" class="tab-content">
+        <form id="advanced-form" action="/advanced/submit" method="post" onsubmit="submitAdvancedForm(event)">
+            <div>
+                <h3 data-lang="advanced_tab">Advanced</h3>
+                <p class="error" style="color: red; text-align: center;" role="status"></p>
+
+                <!-- Max TX Power -->
+                <p style="display: flex; align-items: center; gap: 10px;">
+                    <label for="max_tx_power" data-lang="max_tx_power">Wi-Fi Max TX Power:</label>
+                    <select id="max_tx_power" name="max_tx_power">
+                        <option value="8">2 dBm</option>
+                        <option value="20">5 dBm</option>
+                        <option value="28">7 dBm</option>
+                        <option value="34">8 dBm</option>
+                        <option value="44">11 dBm</option>
+                        <option value="52">13 dBm</option>
+                        <option value="56">14 dBm</option>
+                        <option value="60">15 dBm</option>
+                        <option value="66">16 dBm</option>
+                        <option value="72" selected>18 dBm</option>
+                        <option value="80">20 dBm</option>
+                    </select>
+                </p>
+
+                <!-- Remember BSSID -->
+                <p style="display: flex; align-items: center; gap: 10px;">
+                    <label for="remember_bssid" style="margin: 0;">
+                        <span data-lang="remember_bssid">Remember BSSID when connecting to Wi-Fi</span>
+                    </label>
+                    <input type="checkbox" id="remember_bssid" name="remember_bssid">
+                </p>
+
+                <!-- Sleep Mode -->
+                <p style="display: flex; align-items: center; gap: 10px;">
+                    <label for="sleep_mode" style="margin: 0;">
+                        <span data-lang="sleep_mode">Enable Sleep Mode</span>
+                    </label>
+                    <input type="checkbox" id="sleep_mode" name="sleep_mode">
+                </p>
+
+            </div>
+        </form>
+    </div>
+    <div id="wake-word-tab" class="tab-content">
+        <form id="wake-word-form" onsubmit="submitWakeWordConfig(event)">
+            <p>
+                <label for="wake-word-text">唤醒词名称</label>
+                <input id="wake-word-text" type="text" maxlength="64" placeholder="你好万机" required>
+            </p>
+            <p>
+                <label for="wake-word-command">识别词</label>
+                <input id="wake-word-command" type="text" maxlength="63" placeholder="ni hao wan ji"
+                       autocapitalize="none" spellcheck="false" required>
+                <small>中文填写无声调拼音，每个音节用空格分开。</small>
+            </p>
+            <p id="wake-word-status" role="status" aria-live="polite"></p>
+            <button id="wake-word-reset" type="button" onclick="saveWakeWordConfig({reset: true})">恢复默认并重启</button>
+        </form>
+    </div>
+    <div id="firmware-tab" class="tab-content">
+        <form id="ota-form" action="/advanced/submit" method="post" onsubmit="submitAdvancedForm(event)">
+            <p>
+                <label for="ota_auto" data-lang="ota_mode">Update mode</label>
+                <select id="ota_auto" name="ota_auto">
+                    <option value="true" data-lang="ota_auto">Automatic update</option>
+                    <option value="false" data-lang="ota_manual">Manual update</option>
+                </select>
+            </p>
+            <p>
+                <label for="ota_url" data-lang="ota_current">Firmware OTA URL</label>
+                <input type="text" id="ota_url" name="ota_url" inputmode="url" maxlength="750"
+                       autocapitalize="none" spellcheck="false" aria-describedby="ota-url-help">
+                <small id="ota-url-help" data-lang="ota_override_help">Leave blank to use the built-in OTA URL.</small>
+            </p>
+            <p class="error" style="color: red;" role="status"></p>
+        </form>
+        <section>
+            <h3>上传固件</h3>
+            <p id="firmware-version"></p>
+            <p id="firmware-file-help">如果热点弹窗无法选择文件，请保持连接设备热点，用 Safari、Chrome 或电脑浏览器打开
+                <a id="firmware-browser-link" href="http://192.168.4.1/#firmware" target="_blank" rel="noopener">http://192.168.4.1/#firmware</a>。</p>
+            <form onsubmit="uploadFirmware(event)">
+                <p>
+                    <label for="firmware-file">应用固件 .bin 文件</label>
+                    <input id="firmware-file" type="file" aria-describedby="firmware-file-help firmware-file-error" required>
+                </p>
+                <p id="firmware-file-error" class="error" role="status"></p>
+                <p><input id="firmware-upload" type="submit" value="上传并校验" disabled></p>
+            </form>
+            <p id="firmware-transfer" hidden>
+                <progress id="firmware-progress" max="100" value="0" aria-label="固件传输进度"></progress>
+                <span id="firmware-percent">0%</span>
+            </p>
+            <p id="firmware-status" role="status" aria-live="polite"></p>
+            <button type="button" id="firmware-reboot" onclick="rebootForFirmware()" hidden>重启应用更新</button>
+        </section>
+    </div>
+    <div id="doll-tab" class="tab-content">
+        <form id="doll-form" onsubmit="saveDollConfig(event)">
+            <fieldset id="doll-settings" disabled>
+                <p>展开通道可单独设置。每次偏转后回中算一次，连续动作在两个位置按该通道的设定时间停留。</p>
+                <div id="doll-channels"></div>
+            </fieldset>
+            <p id="doll-status" role="status" aria-live="polite"></p>
+        </form>
+    </div>
+        <footer class="portal-actions">
+            <p id="portal-action-status" role="status" aria-live="polite"></p>
+            <div class="portal-action-buttons">
+                <button type="submit" form="wifiForm" id="button" data-save-tab="wifi" data-lang="connect" disabled>Connect</button>
+                <button type="submit" form="advanced-form" id="advanced_button" data-save-tab="advanced" data-lang="save_restart" hidden disabled>Save and restart</button>
+                <button type="submit" form="ota-form" id="ota-save" data-save-tab="firmware" data-lang="save_restart" hidden disabled>Save and restart</button>
+                <button type="submit" form="doll-form" id="doll-save" data-save-tab="doll" data-lang="save_restart" hidden disabled>保存并重启</button>
+                <button type="submit" form="wake-word-form" id="wake-word-save" data-save-tab="wake-word" hidden>保存并重启</button>
+                <button type="button" id="portal-reboot" data-lang="exit_hotspot" onclick="rebootPortal(false)">Exit hotspot and restart</button>
+            </div>
+        </footer>
+    </div><!-- end container -->
+
+    <script type="text/javascript">
+        // ========== Global Variables ==========
+        const button = document.getElementById('button');
+        const error = document.getElementById('error');
+        const ssid = document.getElementById('ssid');
+        const password = document.getElementById('password');
+        const wifiForm = document.getElementById('wifiForm');
+        const loadingOverlay = document.getElementById('loadingOverlay');
+        const wifiProgress = loadingOverlay.querySelector('.loading-text');
+        const portalReboot = document.getElementById('portal-reboot');
+        const portalActionStatus = document.getElementById('portal-action-status');
+        let rebootPending = false;
+        let settingsInProgress = 0;
+        let wifiBusy = false;
+        let scanInProgress = false;
+        const scanRefresh = document.getElementById('scan-refresh');
+        const scanStatus = document.getElementById('scan-status');
+        let support5G = false; // Store 5G support status
+
+        // ========== Translation Data ==========
+        const translations = {
+            'ar-SA': {
+                title: 'تكوين الشبكة',
+                saved_wifi: 'Wi-Fi المحفوظة',
+                new_wifi: 'Wi-Fi جديد',
+                password: 'كلمة المرور:',
+                connect: 'اتصال',
+                connecting: 'جارٍ الاتصال...',
+                select_wifi: 'حدد Wi-Fi 2.4G من القائمة أدناه:',
+                select_wifi_5g: 'حدد Wi-Fi من القائمة أدناه:',
+                scanning: 'جارٍ المسح...',
+                wifi_tab: 'تكوين Wi-Fi',
+                advanced_tab: 'خيارات متقدمة',
+                max_tx_power: 'أقصى قوة إرسال Wi-Fi:',
+                remember_bssid: 'تذكر BSSID عند الاتصال بـ Wi-Fi',
+                sleep_mode: 'تمكين وضع السكون',
+                save: 'حفظ'
+            },
+            'bg-BG': {
+                title: 'Конфигурация на мрежата',
+                saved_wifi: 'Запазени Wi-Fi',
+                new_wifi: 'Нов Wi-Fi',
+                password: 'Парола:',
+                connect: 'Свързване',
+                connecting: 'Свързване...',
+                select_wifi: 'Изберете 2.4G Wi-Fi от списъка по-долу:',
+                select_wifi_5g: 'Изберете Wi-Fi от списъка по-долу:',
+                scanning: 'Сканиране...',
+                wifi_tab: 'Конфигурация на Wi-Fi',
+                advanced_tab: 'Разширени',
+                max_tx_power: 'Макс. мощност на предаване Wi-Fi:',
+                remember_bssid: 'Запомни BSSID при свързване към Wi-Fi',
+                sleep_mode: 'Активиране на режим на заспиване',
+                save: 'Запазване'
+            },
+            'ca-ES': {
+                title: 'Configuració de xarxa',
+                saved_wifi: 'Wi-Fi desats',
+                new_wifi: 'Nou Wi-Fi',
+                password: 'Contrasenya:',
+                connect: 'Connectar',
+                connecting: 'Connectant...',
+                select_wifi: 'Selecciona un Wi-Fi 2.4G de la llista següent:',
+                select_wifi_5g: 'Selecciona un Wi-Fi de la llista següent:',
+                scanning: 'Escanejant...',
+                wifi_tab: 'Configuració Wi-Fi',
+                advanced_tab: 'Avançat',
+                max_tx_power: 'Potència màxima TX Wi-Fi:',
+                remember_bssid: 'Recordar BSSID en connectar a Wi-Fi',
+                sleep_mode: 'Activar mode de suspensió',
+                save: 'Desar'
+            },
+            'cs-CZ': {
+                title: 'Konfigurace sítě',
+                saved_wifi: 'Uložené Wi-Fi',
+                new_wifi: 'Nové Wi-Fi',
+                password: 'Heslo:',
+                connect: 'Připojit',
+                connecting: 'Připojování...',
+                select_wifi: 'Vyberte 2.4G Wi-Fi ze seznamu níže:',
+                select_wifi_5g: 'Vyberte Wi-Fi ze seznamu níže:',
+                scanning: 'Skenování...',
+                wifi_tab: 'Konfigurace Wi-Fi',
+                advanced_tab: 'Pokročilé',
+                max_tx_power: 'Max. vysílací výkon Wi-Fi:',
+                remember_bssid: 'Pamatovat si BSSID při připojení k Wi-Fi',
+                sleep_mode: 'Povolit režim spánku',
+                save: 'Uložit'
+            },
+            'da-DK': {
+                title: 'Netværkskonfiguration',
+                saved_wifi: 'Gemte Wi-Fi',
+                new_wifi: 'Ny Wi-Fi',
+                password: 'Adgangskode:',
+                connect: 'Forbind',
+                connecting: 'Forbinder...',
+                select_wifi: 'Vælg en 2.4G Wi-Fi fra listen nedenfor:',
+                select_wifi_5g: 'Vælg en Wi-Fi fra listen nedenfor:',
+                scanning: 'Scanner...',
+                wifi_tab: 'Wi-Fi-konfiguration',
+                advanced_tab: 'Avanceret',
+                max_tx_power: 'Wi-Fi maks. TX-effekt:',
+                remember_bssid: 'Husk BSSID ved forbindelse til Wi-Fi',
+                sleep_mode: 'Aktiver dvaletilstand',
+                save: 'Gem'
+            },
+            'de-DE': {
+                title: 'Netzwerk-Konfiguration',
+                saved_wifi: 'Gespeicherte Wi-Fi-Verbindungen',
+                new_wifi: 'Neue Wi-Fi-Verbindung',
+                password: 'Passwort:',
+                connect: 'Verbinden',
+                connecting: 'Verbindung wird hergestellt...',
+                select_wifi: 'Wähle ein 2.4G Wi-Fi aus der Liste:',
+                select_wifi_5g: 'Wähle ein Wi-Fi aus der Liste:',
+                scanning: 'Scanne...',
+                wifi_tab: 'Wi-Fi-Konfiguration',
+                advanced_tab: 'Erweitert',
+                max_tx_power: 'Wi-Fi Max. Sendeleistung:',
+                remember_bssid: 'BSSID beim Verbinden mit Wi-Fi merken',
+                sleep_mode: 'Schlafmodus aktivieren',
+                save: 'Speichern'
+            },
+            'el-GR': {
+                title: 'Διαμόρφωση δικτύου',
+                saved_wifi: 'Αποθηκευμένα Wi-Fi',
+                new_wifi: 'Νέο Wi-Fi',
+                password: 'Κωδικός πρόσβασης:',
+                connect: 'Σύνδεση',
+                connecting: 'Σύνδεση...',
+                select_wifi: 'Επιλέξτε ένα 2.4G Wi-Fi από την παρακάτω λίστα:',
+                select_wifi_5g: 'Επιλέξτε ένα Wi-Fi από την παρακάτω λίστα:',
+                scanning: 'Σάρωση...',
+                wifi_tab: 'Διαμόρφωση Wi-Fi',
+                advanced_tab: 'Για προχωρημένους',
+                max_tx_power: 'Μέγιστη ισχύς μετάδοσης Wi-Fi:',
+                remember_bssid: 'Απομνημόνευση BSSID κατά τη σύνδεση σε Wi-Fi',
+                sleep_mode: 'Ενεργοποίηση λειτουργίας αναστολής',
+                save: 'Αποθήκευση'
+            },
+            'en-US': {
+                title: 'Network Configuration',
+                saved_wifi: 'Saved Wi-Fi',
+                saved_loading: 'Loading saved networks…',
+                saved_empty: 'No saved Wi-Fi networks.',
+                saved_unavailable: 'Unable to load saved Wi-Fi.',
+                saved_prioritize: 'Move to the top',
+                saved_delete: 'Delete saved network',
+                new_wifi: 'New Wi-Fi',
+                password: 'Password:',
+                connect: 'Connect',
+                connecting: 'Connecting...',
+                select_wifi: 'Select a 2.4G Wi-Fi from the list below:',
+                select_wifi_5g: 'Select a Wi-Fi from the list below:',
+                scanning: 'Scanning...',
+                wifi_tab: 'Wi-Fi Config',
+                scan_refresh: 'Refresh Wi-Fi list',
+                scan_error: 'Unable to refresh the Wi-Fi list. Try again.',
+                advanced_tab: 'Advanced',
+                firmware_tab: 'Firmware',
+                wake_word_tab: 'Custom wake word',
+                exit_hotspot: 'Exit hotspot and restart',
+                save_restart: 'Save and restart',
+                ota_mode: 'Update mode',
+                ota_auto: 'Automatic update',
+                ota_manual: 'Manual update',
+                ota_current: 'Firmware OTA URL',
+                ota_override_help: 'Leave blank to use the built-in OTA URL.',
+                max_tx_power: 'Wi-Fi Max TX Power:',
+                remember_bssid: 'Remember BSSID when connecting to Wi-Fi',
+                sleep_mode: 'Enable Sleep Mode',
+                save: 'Save'
+            },
+            'es-ES': {
+                title: 'Configuración de red',
+                saved_wifi: 'Wi-Fi guardados',
+                new_wifi: 'Nuevo Wi-Fi',
+                password: 'Contraseña:',
+                connect: 'Conectar',
+                connecting: 'Conectando...',
+                select_wifi: 'Seleccione un Wi-Fi 2.4G de la lista a continuación:',
+                select_wifi_5g: 'Seleccione un Wi-Fi de la lista a continuación:',
+                scanning: 'Escaneando...',
+                wifi_tab: 'Configuración Wi-Fi',
+                advanced_tab: 'Avanzado',
+                max_tx_power: 'Potencia máxima TX Wi-Fi:',
+                remember_bssid: 'Recordar BSSID al conectarse a Wi-Fi',
+                sleep_mode: 'Activar modo de suspensión',
+                save: 'Guardar'
+            },
+            'fa-IR': {
+                title: 'پیکربندی شبکه',
+                saved_wifi: 'Wi-Fi ذخیره شده',
+                new_wifi: 'Wi-Fi جدید',
+                password: 'رمز عبور:',
+                connect: 'اتصال',
+                connecting: 'در حال اتصال...',
+                select_wifi: 'یک Wi-Fi 2.4G از لیست زیر انتخاب کنید:',
+                select_wifi_5g: 'یک Wi-Fi از لیست زیر انتخاب کنید:',
+                scanning: 'در حال اسکن...',
+                wifi_tab: 'پیکربندی Wi-Fi',
+                advanced_tab: 'پیشرفته',
+                max_tx_power: 'حداکثر قدرت انتقال Wi-Fi:',
+                remember_bssid: 'به خاطر سپردن BSSID هنگام اتصال به Wi-Fi',
+                sleep_mode: 'فعال کردن حالت خواب',
+                save: 'ذخیره'
+            },
+            'fi-FI': {
+                title: 'Verkon määritys',
+                saved_wifi: 'Tallennetut Wi-Fi',
+                new_wifi: 'Uusi Wi-Fi',
+                password: 'Salasana:',
+                connect: 'Yhdistä',
+                connecting: 'Yhdistetään...',
+                select_wifi: 'Valitse 2.4G Wi-Fi alla olevasta luettelosta:',
+                select_wifi_5g: 'Valitse Wi-Fi alla olevasta luettelosta:',
+                scanning: 'Etsitään...',
+                wifi_tab: 'Wi-Fi-määritys',
+                advanced_tab: 'Lisäasetukset',
+                max_tx_power: 'Wi-Fi maks. lähetysteho:',
+                remember_bssid: 'Muista BSSID yhdistettäessä Wi-Fi-verkkoon',
+                sleep_mode: 'Ota lepotila käyttöön',
+                save: 'Tallenna'
+            },
+            'fil-PH': {
+                title: 'Pagsasaayos ng Network',
+                saved_wifi: 'Naka-save na Wi-Fi',
+                new_wifi: 'Bagong Wi-Fi',
+                password: 'Password:',
+                connect: 'Kumonekta',
+                connecting: 'Kumukonekta...',
+                select_wifi: 'Pumili ng 2.4G Wi-Fi mula sa listahan sa ibaba:',
+                select_wifi_5g: 'Pumili ng Wi-Fi mula sa listahan sa ibaba:',
+                scanning: 'Nag-scan...',
+                wifi_tab: 'Pagsasaayos ng Wi-Fi',
+                advanced_tab: 'Advanced',
+                max_tx_power: 'Wi-Fi Max TX Power:',
+                remember_bssid: 'Tandaan ang BSSID kapag kumokonekta sa Wi-Fi',
+                sleep_mode: 'I-enable ang Sleep Mode',
+                save: 'I-save'
+            },
+            'fr-FR': {
+                title: 'Configuration réseau',
+                saved_wifi: 'Wi-Fi enregistrés',
+                new_wifi: 'Nouveau Wi-Fi',
+                password: 'Mot de passe:',
+                connect: 'Connecter',
+                connecting: 'Connexion en cours...',
+                select_wifi: 'Sélectionnez un Wi-Fi 2.4G dans la liste ci-dessous:',
+                select_wifi_5g: 'Sélectionnez un Wi-Fi dans la liste ci-dessous:',
+                scanning: 'Analyse en cours...',
+                wifi_tab: 'Configuration Wi-Fi',
+                advanced_tab: 'Avancé',
+                max_tx_power: 'Puissance TX maximale Wi-Fi:',
+                remember_bssid: 'Mémoriser le BSSID lors de la connexion au Wi-Fi',
+                sleep_mode: 'Activer le mode veille',
+                save: 'Enregistrer'
+            },
+            'he-IL': {
+                title: 'הגדרות רשת',
+                saved_wifi: 'Wi-Fi שמורים',
+                new_wifi: 'Wi-Fi חדש',
+                password: 'סיסמה:',
+                connect: 'התחבר',
+                connecting: 'מתחבר...',
+                select_wifi: 'בחר Wi-Fi 2.4G מהרשימה למטה:',
+                select_wifi_5g: 'בחר Wi-Fi מהרשימה למטה:',
+                scanning: 'סורק...',
+                wifi_tab: 'הגדרות Wi-Fi',
+                advanced_tab: 'מתקדם',
+                max_tx_power: 'הספק שידור מקסימלי Wi-Fi:',
+                remember_bssid: 'זכור BSSID בעת התחברות ל-Wi-Fi',
+                sleep_mode: 'הפעל מצב שינה',
+                save: 'שמור'
+            },
+            'hi-IN': {
+                title: 'नेटवर्क कॉन्फ़िगरेशन',
+                saved_wifi: 'सहेजे गए Wi-Fi',
+                new_wifi: 'नया Wi-Fi',
+                password: 'पासवर्ड:',
+                connect: 'कनेक्ट करें',
+                connecting: 'कनेक्ट हो रहा है...',
+                select_wifi: 'नीचे दी गई सूची से 2.4G Wi-Fi चुनें:',
+                select_wifi_5g: 'नीचे दी गई सूची से Wi-Fi चुनें:',
+                scanning: 'स्कैन कर रहा है...',
+                wifi_tab: 'Wi-Fi कॉन्फ़िगरेशन',
+                advanced_tab: 'उन्नत',
+                max_tx_power: 'Wi-Fi अधिकतम TX पावर:',
+                remember_bssid: 'Wi-Fi से कनेक्ट करते समय BSSID याद रखें',
+                sleep_mode: 'स्लीप मोड सक्षम करें',
+                save: 'सहेजें'
+            },
+            'hr-HR': {
+                title: 'Konfiguracija mreže',
+                saved_wifi: 'Spremljene Wi-Fi mreže',
+                new_wifi: 'Nova Wi-Fi mreža',
+                password: 'Lozinka:',
+                connect: 'Poveži',
+                connecting: 'Povezivanje...',
+                select_wifi: 'Odaberite 2.4G Wi-Fi s popisa ispod:',
+                select_wifi_5g: 'Odaberite Wi-Fi s popisa ispod:',
+                scanning: 'Skeniranje...',
+                wifi_tab: 'Konfiguracija Wi-Fi',
+                advanced_tab: 'Napredno',
+                max_tx_power: 'Wi-Fi maksimalna TX snaga:',
+                remember_bssid: 'Zapamti BSSID pri povezivanju na Wi-Fi',
+                sleep_mode: 'Omogući način spavanja',
+                save: 'Spremi'
+            },
+            'hu-HU': {
+                title: 'Hálózati konfiguráció',
+                saved_wifi: 'Mentett Wi-Fi hálózatok',
+                new_wifi: 'Új Wi-Fi hálózat',
+                password: 'Jelszó:',
+                connect: 'Csatlakozás',
+                connecting: 'Csatlakozás...',
+                select_wifi: 'Válasszon egy 2.4G Wi-Fi hálózatot az alábbi listából:',
+                select_wifi_5g: 'Válasszon egy Wi-Fi hálózatot az alábbi listából:',
+                scanning: 'Keresés...',
+                wifi_tab: 'Wi-Fi konfiguráció',
+                advanced_tab: 'Speciális',
+                max_tx_power: 'Wi-Fi max. adási teljesítmény:',
+                remember_bssid: 'BSSID megjegyzése Wi-Fi csatlakozáskor',
+                sleep_mode: 'Alvó mód engedélyezése',
+                save: 'Mentés'
+            },
+            'id-ID': {
+                title: 'Konfigurasi Jaringan',
+                saved_wifi: 'Wi-Fi Tersimpan',
+                new_wifi: 'Wi-Fi Baru',
+                password: 'Kata Sandi:',
+                connect: 'Hubungkan',
+                connecting: 'Menghubungkan...',
+                select_wifi: 'Pilih Wi-Fi 2.4G dari daftar di bawah:',
+                select_wifi_5g: 'Pilih Wi-Fi dari daftar di bawah:',
+                scanning: 'Memindai...',
+                wifi_tab: 'Konfigurasi Wi-Fi',
+                advanced_tab: 'Lanjutan',
+                max_tx_power: 'Daya Pancar Maks Wi-Fi:',
+                remember_bssid: 'Ingat BSSID saat menghubungkan ke Wi-Fi',
+                sleep_mode: 'Aktifkan Mode Tidur',
+                save: 'Simpan'
+            },
+            'it-IT': {
+                title: 'Configurazione di rete',
+                saved_wifi: 'Wi-Fi salvate',
+                new_wifi: 'Nuova Wi-Fi',
+                password: 'Password:',
+                connect: 'Connetti',
+                connecting: 'Connessione in corso...',
+                select_wifi: 'Seleziona una Wi-Fi 2.4G dall\'elenco sottostante:',
+                select_wifi_5g: 'Seleziona una Wi-Fi dall\'elenco sottostante:',
+                scanning: 'Scansione in corso...',
+                wifi_tab: 'Configurazione Wi-Fi',
+                advanced_tab: 'Avanzate',
+                max_tx_power: 'Potenza TX massima Wi-Fi:',
+                remember_bssid: 'Ricorda BSSID durante la connessione al Wi-Fi',
+                sleep_mode: 'Abilita modalità sospensione',
+                save: 'Salva'
+            },
+            'ja-JP': {
+                title: 'ネットワーク設定',
+                saved_wifi: '保存済みのWi-Fi',
+                new_wifi: '新しいWi-Fi',
+                password: 'パスワード:',
+                connect: '接続',
+                connecting: '接続中...',
+                select_wifi: '以下のリストから2.4G Wi-Fiを選択してください:',
+                select_wifi_5g: '以下のリストからWi-Fiを選択してください:',
+                scanning: 'スキャン中...',
+                wifi_tab: 'Wi-Fi設定',
+                advanced_tab: '詳細設定',
+                max_tx_power: 'Wi-Fi最大送信電力:',
+                remember_bssid: 'Wi-Fi接続時にBSSIDを記憶する',
+                sleep_mode: 'スリープモードを有効にする',
+                save: '保存'
+            },
+            'ko-KR': {
+                title: '네트워크 구성',
+                saved_wifi: '저장된 Wi-Fi',
+                new_wifi: '새 Wi-Fi',
+                password: '비밀번호:',
+                connect: '연결',
+                connecting: '연결 중...',
+                select_wifi: '아래 목록에서 2.4G Wi-Fi를 선택하세요:',
+                select_wifi_5g: '아래 목록에서 Wi-Fi를 선택하세요:',
+                scanning: '스캔 중...',
+                wifi_tab: 'Wi-Fi 구성',
+                advanced_tab: '고급',
+                max_tx_power: 'Wi-Fi 최대 송신 전력:',
+                remember_bssid: 'Wi-Fi 연결 시 BSSID 기억',
+                sleep_mode: '절전 모드 활성화',
+                save: '저장'
+            },
+            'ms-MY': {
+                title: 'Konfigurasi Rangkaian',
+                saved_wifi: 'Wi-Fi Tersimpan',
+                new_wifi: 'Wi-Fi Baharu',
+                password: 'Kata Laluan:',
+                connect: 'Sambung',
+                connecting: 'Menyambung...',
+                select_wifi: 'Pilih Wi-Fi 2.4G dari senarai di bawah:',
+                select_wifi_5g: 'Pilih Wi-Fi dari senarai di bawah:',
+                scanning: 'Mengimbas...',
+                wifi_tab: 'Konfigurasi Wi-Fi',
+                advanced_tab: 'Lanjutan',
+                max_tx_power: 'Kuasa TX Maksimum Wi-Fi:',
+                remember_bssid: 'Ingat BSSID semasa menyambung ke Wi-Fi',
+                sleep_mode: 'Dayakan Mod Tidur',
+                save: 'Simpan'
+            },
+            'nb-NO': {
+                title: 'Nettverkskonfigurasjon',
+                saved_wifi: 'Lagrede Wi-Fi',
+                new_wifi: 'Nytt Wi-Fi',
+                password: 'Passord:',
+                connect: 'Koble til',
+                connecting: 'Kobler til...',
+                select_wifi: 'Velg et 2.4G Wi-Fi fra listen nedenfor:',
+                select_wifi_5g: 'Velg et Wi-Fi fra listen nedenfor:',
+                scanning: 'Skanner...',
+                wifi_tab: 'Wi-Fi-konfigurasjon',
+                advanced_tab: 'Avansert',
+                max_tx_power: 'Wi-Fi maks. sendeeffekt:',
+                remember_bssid: 'Husk BSSID ved tilkobling til Wi-Fi',
+                sleep_mode: 'Aktiver hvilemodus',
+                save: 'Lagre'
+            },
+            'nl-NL': {
+                title: 'Netwerkconfiguratie',
+                saved_wifi: 'Opgeslagen Wi-Fi',
+                new_wifi: 'Nieuwe Wi-Fi',
+                password: 'Wachtwoord:',
+                connect: 'Verbinden',
+                connecting: 'Verbinden...',
+                select_wifi: 'Selecteer een 2.4G Wi-Fi uit de onderstaande lijst:',
+                select_wifi_5g: 'Selecteer een Wi-Fi uit de onderstaande lijst:',
+                scanning: 'Scannen...',
+                wifi_tab: 'Wi-Fi-configuratie',
+                advanced_tab: 'Geavanceerd',
+                max_tx_power: 'Wi-Fi max. zendvermogen:',
+                remember_bssid: 'BSSID onthouden bij verbinden met Wi-Fi',
+                sleep_mode: 'Slaapmodus inschakelen',
+                save: 'Opslaan'
+            },
+            'pl-PL': {
+                title: 'Konfiguracja sieci',
+                saved_wifi: 'Zapisane Wi-Fi',
+                new_wifi: 'Nowe Wi-Fi',
+                password: 'Hasło:',
+                connect: 'Połącz',
+                connecting: 'Łączenie...',
+                select_wifi: 'Wybierz Wi-Fi 2.4G z poniższej listy:',
+                select_wifi_5g: 'Wybierz Wi-Fi z poniższej listy:',
+                scanning: 'Skanowanie...',
+                wifi_tab: 'Konfiguracja Wi-Fi',
+                advanced_tab: 'Zaawansowane',
+                max_tx_power: 'Maksymalna moc nadawania Wi-Fi:',
+                remember_bssid: 'Zapamiętaj BSSID podczas łączenia z Wi-Fi',
+                sleep_mode: 'Włącz tryb uśpienia',
+                save: 'Zapisz'
+            },
+            'pt-PT': {
+                title: 'Configuração de rede',
+                saved_wifi: 'Wi-Fi guardadas',
+                new_wifi: 'Nova Wi-Fi',
+                password: 'Palavra-passe:',
+                connect: 'Ligar',
+                connecting: 'A ligar...',
+                select_wifi: 'Selecione uma Wi-Fi 2.4G da lista abaixo:',
+                select_wifi_5g: 'Selecione uma Wi-Fi da lista abaixo:',
+                scanning: 'A procurar...',
+                wifi_tab: 'Configuração Wi-Fi',
+                advanced_tab: 'Avançado',
+                max_tx_power: 'Potência TX máxima Wi-Fi:',
+                remember_bssid: 'Lembrar BSSID ao ligar ao Wi-Fi',
+                sleep_mode: 'Ativar modo de suspensão',
+                save: 'Guardar'
+            },
+            'ro-RO': {
+                title: 'Configurare rețea',
+                saved_wifi: 'Wi-Fi salvate',
+                new_wifi: 'Wi-Fi nou',
+                password: 'Parolă:',
+                connect: 'Conectare',
+                connecting: 'Se conectează...',
+                select_wifi: 'Selectați o Wi-Fi 2.4G din lista de mai jos:',
+                select_wifi_5g: 'Selectați o Wi-Fi din lista de mai jos:',
+                scanning: 'Se scanează...',
+                wifi_tab: 'Configurare Wi-Fi',
+                advanced_tab: 'Avansat',
+                max_tx_power: 'Putere maximă TX Wi-Fi:',
+                remember_bssid: 'Reține BSSID la conectarea la Wi-Fi',
+                sleep_mode: 'Activează modul de repaus',
+                save: 'Salvare'
+            },
+            'ru-RU': {
+                title: 'Настройка сети',
+                saved_wifi: 'Сохраненные Wi-Fi',
+                new_wifi: 'Новая Wi-Fi',
+                password: 'Пароль:',
+                connect: 'Подключить',
+                connecting: 'Подключение...',
+                select_wifi: 'Выберите Wi-Fi 2.4G из списка ниже:',
+                select_wifi_5g: 'Выберите Wi-Fi из списка ниже:',
+                scanning: 'Сканирование...',
+                wifi_tab: 'Настройка Wi-Fi',
+                advanced_tab: 'Дополнительно',
+                max_tx_power: 'Макс. мощность передачи Wi-Fi:',
+                remember_bssid: 'Запомнить BSSID при подключении к Wi-Fi',
+                sleep_mode: 'Включить режим сна',
+                save: 'Сохранить'
+            },
+            'sk-SK': {
+                title: 'Konfigurácia siete',
+                saved_wifi: 'Uložené Wi-Fi',
+                new_wifi: 'Nové Wi-Fi',
+                password: 'Heslo:',
+                connect: 'Pripojiť',
+                connecting: 'Pripájanie...',
+                select_wifi: 'Vyberte 2.4G Wi-Fi zo zoznamu nižšie:',
+                select_wifi_5g: 'Vyberte Wi-Fi zo zoznamu nižšie:',
+                scanning: 'Skenovanie...',
+                wifi_tab: 'Konfigurácia Wi-Fi',
+                advanced_tab: 'Pokročilé',
+                max_tx_power: 'Max. vysielací výkon Wi-Fi:',
+                remember_bssid: 'Zapamätať si BSSID pri pripojení k Wi-Fi',
+                sleep_mode: 'Povoliť režim spánku',
+                save: 'Uložiť'
+            },
+            'sl-SI': {
+                title: 'Konfiguracija omrežja',
+                saved_wifi: 'Shranjeni Wi-Fi',
+                new_wifi: 'Nov Wi-Fi',
+                password: 'Geslo:',
+                connect: 'Poveži',
+                connecting: 'Povezovanje...',
+                select_wifi: 'Izberite 2.4G Wi-Fi s spodnjega seznama:',
+                select_wifi_5g: 'Izberite Wi-Fi s spodnjega seznama:',
+                scanning: 'Iskanje...',
+                wifi_tab: 'Konfiguracija Wi-Fi',
+                advanced_tab: 'Napredno',
+                max_tx_power: 'Wi-Fi maks. oddajna moč:',
+                remember_bssid: 'Zapomni si BSSID ob povezovanju na Wi-Fi',
+                sleep_mode: 'Omogoči način spanja',
+                save: 'Shrani'
+            },
+            'sr-RS': {
+                title: 'Конфигурација мреже',
+                saved_wifi: 'Сачуване Wi-Fi мреже',
+                new_wifi: 'Нова Wi-Fi мрежа',
+                password: 'Лозинка:',
+                connect: 'Повежи',
+                connecting: 'Повезивање...',
+                select_wifi: 'Изаберите 2.4G Wi-Fi са листе испод:',
+                select_wifi_5g: 'Изаберите Wi-Fi са листе испод:',
+                scanning: 'Скенирање...',
+                wifi_tab: 'Конфигурација Wi-Fi',
+                advanced_tab: 'Напредно',
+                max_tx_power: 'Wi-Fi максимална снага преноса:',
+                remember_bssid: 'Запамти BSSID приликом повезивања на Wi-Fi',
+                sleep_mode: 'Омогући режим спавања',
+                save: 'Сачувај'
+            },
+            'sv-SE': {
+                title: 'Nätverkskonfiguration',
+                saved_wifi: 'Sparade Wi-Fi',
+                new_wifi: 'Nytt Wi-Fi',
+                password: 'Lösenord:',
+                connect: 'Anslut',
+                connecting: 'Ansluter...',
+                select_wifi: 'Välj ett 2.4G Wi-Fi från listan nedan:',
+                select_wifi_5g: 'Välj ett Wi-Fi från listan nedan:',
+                scanning: 'Söker...',
+                wifi_tab: 'Wi-Fi-konfiguration',
+                advanced_tab: 'Avancerat',
+                max_tx_power: 'Wi-Fi max. sändningseffekt:',
+                remember_bssid: 'Kom ihåg BSSID vid anslutning till Wi-Fi',
+                sleep_mode: 'Aktivera viloläge',
+                save: 'Spara'
+            },
+            'th-TH': {
+                title: 'การกำหนดค่าเครือข่าย',
+                saved_wifi: 'Wi-Fi ที่บันทึกไว้',
+                new_wifi: 'Wi-Fi ใหม่',
+                password: 'รหัสผ่าน:',
+                connect: 'เชื่อมต่อ',
+                connecting: 'กำลังเชื่อมต่อ...',
+                select_wifi: 'เลือก Wi-Fi 2.4G จากรายการด้านล่าง:',
+                select_wifi_5g: 'เลือก Wi-Fi จากรายการด้านล่าง:',
+                scanning: 'กำลังสแกน...',
+                wifi_tab: 'การกำหนดค่า Wi-Fi',
+                advanced_tab: 'ขั้นสูง',
+                max_tx_power: 'กำลังส่งสูงสุด Wi-Fi:',
+                remember_bssid: 'จำ BSSID เมื่อเชื่อมต่อกับ Wi-Fi',
+                sleep_mode: 'เปิดใช้งานโหมดสลีป',
+                save: 'บันทึก'
+            },
+            'tr-TR': {
+                title: 'Ağ Yapılandırması',
+                saved_wifi: 'Kaydedilmiş Wi-Fi',
+                new_wifi: 'Yeni Wi-Fi',
+                password: 'Şifre:',
+                connect: 'Bağlan',
+                connecting: 'Bağlanıyor...',
+                select_wifi: 'Aşağıdaki listeden bir 2.4G Wi-Fi seçin:',
+                select_wifi_5g: 'Aşağıdaki listeden bir Wi-Fi seçin:',
+                scanning: 'Taranıyor...',
+                wifi_tab: 'Wi-Fi Yapılandırması',
+                advanced_tab: 'Gelişmiş',
+                max_tx_power: 'Wi-Fi Maks. İletim Gücü:',
+                remember_bssid: 'Wi-Fi\'ye bağlanırken BSSID\'yi hatırla',
+                sleep_mode: 'Uyku Modunu Etkinleştir',
+                save: 'Kaydet'
+            },
+            'uk-UA': {
+                title: 'Налаштування мережі',
+                saved_wifi: 'Збережені Wi-Fi',
+                new_wifi: 'Нова Wi-Fi',
+                password: 'Пароль:',
+                connect: 'Підключити',
+                connecting: 'Підключення...',
+                select_wifi: 'Виберіть Wi-Fi 2.4G зі списку нижче:',
+                select_wifi_5g: 'Виберіть Wi-Fi зі списку нижче:',
+                scanning: 'Сканування...',
+                wifi_tab: 'Налаштування Wi-Fi',
+                advanced_tab: 'Додатково',
+                max_tx_power: 'Макс. потужність передачі Wi-Fi:',
+                remember_bssid: 'Запам\'ятати BSSID при підключенні до Wi-Fi',
+                sleep_mode: 'Увімкнути режим сну',
+                save: 'Зберегти'
+            },
+            'vi-VN': {
+                title: 'Cấu hình mạng',
+                saved_wifi: 'Wi-Fi đã lưu',
+                new_wifi: 'Wi-Fi mới',
+                password: 'Mật khẩu:',
+                connect: 'Kết nối',
+                connecting: 'Đang kết nối...',
+                select_wifi: 'Chọn Wi-Fi 2.4G từ danh sách bên dưới:',
+                select_wifi_5g: 'Chọn Wi-Fi từ danh sách bên dưới:',
+                scanning: 'Đang quét...',
+                wifi_tab: 'Cấu hình Wi-Fi',
+                advanced_tab: 'Tùy chọn nâng cao',
+                max_tx_power: 'Công suất phát Wi-Fi tối đa:',
+                remember_bssid: 'Ghi nhớ BSSID khi kết nối với Wi-Fi',
+                sleep_mode: 'Bật chế độ ngủ',
+                save: 'Lưu'
+            },
+            'zh-CN': {
+                title: '网络配置',
+                saved_wifi: '已保存的 Wi-Fi',
+                saved_loading: '正在读取已保存的 Wi-Fi…',
+                saved_empty: '暂无已保存的 Wi-Fi',
+                saved_unavailable: '无法读取已保存的 Wi-Fi',
+                saved_prioritize: '设为优先',
+                saved_delete: '删除已保存的网络',
+                new_wifi: '新的 Wi-Fi',
+                password: '密码:',
+                connect: '连接',
+                connecting: '正在连接...',
+                select_wifi: '从下面列表选择 2.4G Wi-Fi:',
+                select_wifi_5g: '从下面列表选择 Wi-Fi:',
+                scanning: '扫描中...',
+                wifi_tab: 'Wi-Fi 配置',
+                scan_refresh: '刷新 Wi-Fi 列表',
+                scan_error: '暂时无法刷新 Wi-Fi 列表，请稍后重试。',
+                advanced_tab: '高级选项',
+                firmware_tab: '固件升级',
+                wake_word_tab: '自定义唤醒词',
+                exit_hotspot: '退出热点并重启',
+                save_restart: '保存并重启',
+                ota_mode: '固件更新方式',
+                ota_auto: '自动更新',
+                ota_manual: '手动更新',
+                ota_current: '固件 OTA 地址',
+                ota_override_help: '留空并保存后使用编译默认地址。',
+                max_tx_power: 'Wi-Fi 最大发射功率:',
+                remember_bssid: '连接 Wi-Fi 时记住 BSSID',
+                sleep_mode: '启用睡眠模式',
+                save: '保存'
+            },
+            'zh-TW': {
+                title: '網路設定',
+                saved_wifi: '已儲存的 Wi-Fi',
+                saved_loading: '正在讀取已儲存的 Wi-Fi…',
+                saved_empty: '目前沒有已儲存的 Wi-Fi',
+                saved_unavailable: '無法讀取已儲存的 Wi-Fi',
+                saved_prioritize: '設為優先',
+                saved_delete: '刪除已儲存的網路',
+                new_wifi: '新的 Wi-Fi',
+                password: '密碼:',
+                connect: '連接',
+                connecting: '正在連接...',
+                select_wifi: '從下方列表選擇 2.4G Wi-Fi:',
+                select_wifi_5g: '從下方列表選擇 Wi-Fi:',
+                scanning: '掃描中...',
+                wifi_tab: 'Wi-Fi 設定',
+                scan_refresh: '重新整理 Wi-Fi 清單',
+                scan_error: '暫時無法重新整理 Wi-Fi 清單，請稍後重試。',
+                advanced_tab: '進階選項',
+                firmware_tab: '韌體升級',
+                wake_word_tab: '自訂喚醒詞',
+                exit_hotspot: '退出熱點並重新啟動',
+                save_restart: '儲存並重新啟動',
+                ota_mode: '韌體更新方式',
+                ota_auto: '自動更新',
+                ota_manual: '手動更新',
+                ota_current: '韌體 OTA 位址',
+                ota_override_help: '留空並儲存後使用編譯預設位址。',
+                max_tx_power: 'Wi-Fi 最大發射功率:',
+                remember_bssid: '連接 Wi-Fi 時記住 BSSID',
+                sleep_mode: '啟用睡眠模式',
+                save: '儲存'
+            }
+        };
+
+        // ========== Language Mapping ==========
+        // Maps browser language codes to supported language codes
+        const languageMap = {
+            // Arabic
+            'ar': 'ar-SA', 'ar-SA': 'ar-SA', 'ar-EG': 'ar-SA', 'ar-AE': 'ar-SA',
+            // Bulgarian
+            'bg': 'bg-BG', 'bg-BG': 'bg-BG',
+            // Catalan
+            'ca': 'ca-ES', 'ca-ES': 'ca-ES',
+            // Czech
+            'cs': 'cs-CZ', 'cs-CZ': 'cs-CZ',
+            // Danish
+            'da': 'da-DK', 'da-DK': 'da-DK',
+            // German
+            'de': 'de-DE', 'de-DE': 'de-DE', 'de-AT': 'de-DE', 'de-CH': 'de-DE',
+            // Greek
+            'el': 'el-GR', 'el-GR': 'el-GR',
+            // English
+            'en': 'en-US', 'en-US': 'en-US', 'en-GB': 'en-US', 'en-CA': 'en-US', 'en-AU': 'en-US',
+            // Spanish
+            'es': 'es-ES', 'es-ES': 'es-ES', 'es-MX': 'es-ES', 'es-AR': 'es-ES',
+            // Persian
+            'fa': 'fa-IR', 'fa-IR': 'fa-IR',
+            // Finnish
+            'fi': 'fi-FI', 'fi-FI': 'fi-FI',
+            // Filipino
+            'fil': 'fil-PH', 'fil-PH': 'fil-PH', 'tl': 'fil-PH',
+            // French
+            'fr': 'fr-FR', 'fr-FR': 'fr-FR', 'fr-CA': 'fr-FR', 'fr-BE': 'fr-FR',
+            // Hebrew
+            'he': 'he-IL', 'he-IL': 'he-IL', 'iw': 'he-IL',
+            // Hindi
+            'hi': 'hi-IN', 'hi-IN': 'hi-IN',
+            // Croatian
+            'hr': 'hr-HR', 'hr-HR': 'hr-HR',
+            // Hungarian
+            'hu': 'hu-HU', 'hu-HU': 'hu-HU',
+            // Indonesian
+            'id': 'id-ID', 'id-ID': 'id-ID',
+            // Italian
+            'it': 'it-IT', 'it-IT': 'it-IT', 'it-CH': 'it-IT',
+            // Japanese
+            'ja': 'ja-JP', 'ja-JP': 'ja-JP',
+            // Korean
+            'ko': 'ko-KR', 'ko-KR': 'ko-KR',
+            // Malay
+            'ms': 'ms-MY', 'ms-MY': 'ms-MY',
+            // Norwegian
+            'nb': 'nb-NO', 'nb-NO': 'nb-NO', 'no': 'nb-NO', 'nn': 'nb-NO',
+            // Dutch
+            'nl': 'nl-NL', 'nl-NL': 'nl-NL', 'nl-BE': 'nl-NL',
+            // Polish
+            'pl': 'pl-PL', 'pl-PL': 'pl-PL',
+            // Portuguese
+            'pt': 'pt-PT', 'pt-PT': 'pt-PT', 'pt-BR': 'pt-PT',
+            // Romanian
+            'ro': 'ro-RO', 'ro-RO': 'ro-RO',
+            // Russian
+            'ru': 'ru-RU', 'ru-RU': 'ru-RU',
+            // Slovak
+            'sk': 'sk-SK', 'sk-SK': 'sk-SK',
+            // Slovenian
+            'sl': 'sl-SI', 'sl-SI': 'sl-SI',
+            // Serbian
+            'sr': 'sr-RS', 'sr-RS': 'sr-RS',
+            // Swedish
+            'sv': 'sv-SE', 'sv-SE': 'sv-SE',
+            // Thai
+            'th': 'th-TH', 'th-TH': 'th-TH',
+            // Turkish
+            'tr': 'tr-TR', 'tr-TR': 'tr-TR',
+            // Ukrainian
+            'uk': 'uk-UA', 'uk-UA': 'uk-UA',
+            // Vietnamese
+            'vi': 'vi-VN', 'vi-VN': 'vi-VN',
+            // Chinese
+            'zh': 'zh-CN', 'zh-CN': 'zh-CN', 'zh-TW': 'zh-TW', 'zh-HK': 'zh-TW'
+        };
+
+        // ========== Helper Functions ==========
+        
+        /**
+         * Get supported language code from browser language
+         */
+        function getSupportedLanguage(lang) {
+            // First try exact match
+            if (languageMap[lang]) {
+                return languageMap[lang];
+            }
+            // Then try to match only the main language code
+            const mainLang = lang.split('-')[0];
+            if (languageMap[mainLang]) {
+                return languageMap[mainLang];
+            }
+            // If no match, return English
+            return 'en-US';
+        }
+
+        /**
+         * Change the page language
+         */
+        function changeLanguage() {
+            const lang = document.getElementById('language').value;
+            
+            // Check if language is valid
+            if (!translations[lang]) {
+                console.warn(`Unsupported language: ${lang}, defaulting to English`);
+                document.getElementById('language').value = 'en-US';
+                return changeLanguage();
+            }
+            
+            // Set page title
+            document.title = 'ONE-G · ' + translations[lang].title;
+            
+            // Update text content
+            document.querySelectorAll('[data-lang]').forEach(element => {
+                const key = element.getAttribute('data-lang');
+                element.textContent = translations[lang][key] || translations['en-US'][key];
+            });
+            
+            // Update input values
+            document.querySelectorAll('[data-lang-value]').forEach(element => {
+                const key = element.getAttribute('data-lang-value');
+                element.value = translations[lang][key];
+            });
+            updatePasswordVisibility();
+            
+            // Update AP list text based on 5G support
+            const apList = document.getElementById('ap_list');
+            if (apList.firstChild) {
+                const selectText = support5G ? translations[lang].select_wifi_5g : translations[lang].select_wifi;
+                apList.firstChild.textContent = selectText;
+            }
+            
+            // Save language preference
+            try {
+                localStorage.setItem('preferred_language', lang);
+            } catch (_) {
+                // Captive portal browsers may disable storage.
+            }
+        }
+
+        // ========== Wi-Fi List Management ==========
+        
+        /**
+         * Render saved Wi-Fi list
+         */
+        function renderSavedList(data, messageKey = 'saved_empty') {
+            const savedList = document.getElementById('saved_list');
+            const lang = document.getElementById('language').value;
+            const strings = translations[lang];
+            if (data.length === 0) {
+                const message = document.createElement('li');
+                message.setAttribute('role', 'status');
+                message.dataset.lang = messageKey;
+                message.textContent = strings[messageKey] || translations['en-US'][messageKey];
+                savedList.replaceChildren(message);
+                return;
+            }
+
+            const rows = data.map((ssid, index) => {
+                const row = document.createElement('li');
+                row.className = 'saved-network';
+                const name = document.createElement('span');
+                name.className = 'saved-name';
+                name.textContent = ssid;
+                name.title = ssid;
+                row.appendChild(name);
+
+                const actions = [['❌', 'saved_delete', deleteItem]];
+                if (index > 0) actions.unshift(['⬆️', 'saved_prioritize', setDefaultItem]);
+                for (const [icon, key, action] of actions) {
+                    const control = document.createElement('button');
+                    control.type = 'button';
+                    control.textContent = icon;
+                    control.title = strings[key] || translations['en-US'][key];
+                    control.setAttribute('aria-label', control.title + ' ' + ssid);
+                    control.addEventListener('click', () => action(control, index));
+                    row.appendChild(control);
+                }
+                return row;
+            });
+            savedList.replaceChildren(...rows);
+        }
+
+        /**
+         * Delete saved Wi-Fi network
+         */
+        function deleteItem(item, index) {
+            item.disabled = true;
+            fetch('/saved/delete?index=' + index)
+                .then(response => response.json())
+                .then(data => {
+                    loadSavedList();
+                });
+        }
+
+        /**
+         * Set default Wi-Fi network (move to top)
+         */
+        function setDefaultItem(item, index) {
+            item.disabled = true;
+            fetch('/saved/set_default?index=' + index)
+                .then(response => response.json())
+                .then(data => {
+                    loadSavedList();
+                });
+        }
+
+        /**
+         * Load saved Wi-Fi list from server
+         */
+        async function loadSavedList() {
+            try {
+                renderSavedList(await fetchWifiJson('/saved/list'));
+            } catch (err) {
+                if (!document.querySelector('#saved_list .saved-network')) {
+                    renderSavedList([], 'saved_unavailable');
+                }
+                console.warn('Saved Wi-Fi list unavailable:', err);
+            }
+        }
+
+        function updateWifiButton() {
+            button.disabled = isPortalBusy() || !ssid.value;
+            updateScanButton();
+            updatePortalRebootButton();
+        }
+
+        function isPortalBusy() {
+            return rebootPending || wifiBusy || firmwareBusy || firmwareState?.phase === 'uploading' ||
+                settingsInProgress > 0;
+        }
+
+        function updatePortalRebootButton() {
+            const disabled = isPortalBusy();
+            portalReboot.disabled = disabled;
+            firmwareReboot.disabled = disabled;
+        }
+
+        function setSettingsBusy(busy) {
+            settingsInProgress += busy ? 1 : -1;
+            updateFirmwareButtons();
+        }
+
+        function updateScanButton() {
+            scanRefresh.disabled = scanInProgress || isPortalBusy();
+        }
+
+        async function fetchWifiJson(url, options, timeout = 5000) {
+            const controller = typeof AbortController === 'function' ? new AbortController() : null;
+            let timer;
+            try {
+                const response = fetch(url, {
+                    ...options,
+                    cache: 'no-store',
+                    ...(controller ? { signal: controller.signal } : {})
+                }).then(result => {
+                    if (!result.ok) {
+                        throw new Error('HTTP ' + result.status);
+                    }
+                    return result.json();
+                });
+                return await Promise.race([response, new Promise((_, reject) => {
+                    timer = setTimeout(() => {
+                        if (controller) {
+                            controller.abort();
+                        }
+                        reject(new Error('Request timed out'));
+                    }, timeout);
+                })]);
+            } finally {
+                clearTimeout(timer);
+            }
+        }
+
+        async function loadAPList(refresh = false) {
+            if (wifiBusy || firmwareBusy || scanInProgress) return;
+            scanInProgress = true;
+            updateScanButton();
+            const language = document.getElementById('language');
+            scanStatus.textContent = translations[language.value].scanning;
+            const apList = document.getElementById('ap_list');
+            try {
+                if (refresh) {
+                    const result = await fetchWifiJson('/scan', {method: 'POST'});
+                    if (!result.success) throw new Error('Scan unavailable');
+                }
+                const deadline = Date.now() + 10000;
+                let data;
+                while (Date.now() < deadline && !wifiBusy && !firmwareBusy) {
+                    try {
+                        data = await fetchWifiJson('/scan', undefined, 1500);
+                        if (!data.scanning) break;
+                    } catch {
+                        // The radio may be away from the hotspot channel during a scan.
+                        data = undefined;
+                    }
+                    await new Promise(resolve => setTimeout(resolve, 400));
+                }
+                if (wifiBusy || firmwareBusy) {
+                    scanStatus.textContent = '';
+                    return;
+                }
+                if (!data || data.scanning) throw new Error('Scan timed out');
+                if (data.scan_failed) throw new Error('Scan failed on device');
+                support5G = data.support_5g;
+                const lang = language.value;
+                const list = document.createDocumentFragment();
+                const hint = document.createElement('p');
+                hint.textContent = support5G ? translations[lang].select_wifi_5g : translations[lang].select_wifi;
+                list.appendChild(hint);
+                data.aps.forEach(ap => {
+                    const option = document.createElement('button');
+                    option.type = 'button';
+                    option.dataset.ssid = ap.ssid;
+                    option.setAttribute('aria-pressed', String(ap.ssid === ssid.value));
+                    option.textContent = ap.ssid + ' (' + ap.rssi + ' dBm)' + (ap.authmode === 0 ? ' 🌐' : ' 🔒');
+                    option.addEventListener('click', () => {
+                        if (wifiBusy) {
+                            return;
+                        }
+                        if (ssid.value !== ap.ssid) {
+                            password.value = '';
+                        }
+                        ssid.value = ap.ssid;
+                        error.textContent = '';
+                        for (const item of apList.querySelectorAll('button')) {
+                            item.setAttribute('aria-pressed', String(item.dataset.ssid === ssid.value));
+                        }
+                        updateWifiButton();
+                    });
+                    list.appendChild(option);
+                });
+                apList.textContent = '';
+                apList.appendChild(list);
+                scanStatus.textContent = '';
+            } catch (err) {
+                const lang = language.value;
+                scanStatus.textContent = translations[lang].scan_error || translations['en-US'].scan_error;
+                console.warn('Wi-Fi scan list unavailable:', err);
+            } finally {
+                scanInProgress = false;
+                updateScanButton();
+            }
+        }
+
+        scanRefresh.addEventListener('click', () => loadAPList(true));
+
+        const wifiMessages = {
+            'zh-CN': {
+                busy: '设备正在连接 Wi-Fi，请等待本次连接结束。',
+                firmware_upload: '设备正在接收固件，请先完成固件升级。',
+                failed: '连接失败。请检查密码或路由器信号，然后点「连接」重试。',
+                authentication: 'Wi-Fi 认证失败。请核对密码和路由器的加密设置，然后点「连接」重试。',
+                auth_timeout: '路由器认证超时。请确认 2.4 GHz 网络可用后重试。',
+                retrying: '设备正在重试连接 Wi-Fi…',
+                reconnecting: '正在等待手机重新连上设备热点，连上后会继续查询结果。',
+                no_network: '设备未找到所选网络，请检查路由器信号。',
+                obtaining_ip: '已连接路由器，正在获取 IP…',
+                saved: 'Wi-Fi 连接成功，已保存。',
+                saved_restarting: 'Wi-Fi 连接成功，已保存。设备即将重启。',
+                restart_unconfirmed: 'Wi-Fi 连接成功，已保存。如设备仍未重启，请重试。',
+                retry_restart: '重试重启',
+                show_password: '显示密码',
+                hide_password: '隐藏密码',
+                save_failed: '已连接 Wi-Fi，但设备未能保存网络设置。请重试。',
+                ip_timeout: '已连接路由器，但获取 IP 超时。请检查路由器的 DHCP 设置。',
+                unavailable: '暂时无法读取连接结果，请确认手机仍连接设备热点后再试。'
+            },
+            'zh-TW': {
+                busy: '裝置正在連接 Wi-Fi，請等候本次連接結束。',
+                firmware_upload: '裝置正在接收韌體，請先完成韌體升級。',
+                failed: '連接失敗，請確認 Wi-Fi 密碼或檢查路由器訊號。',
+                authentication: 'Wi-Fi 驗證失敗。請確認密碼和路由器的加密設定，然後點「連接」重試。',
+                auth_timeout: '路由器驗證逾時。請確認 2.4 GHz 網路可用後重試。',
+                retrying: '裝置正在重試連接 Wi-Fi…',
+                reconnecting: '正在等待手機重新連上裝置熱點，連上後會繼續查詢結果。',
+                no_network: '裝置找不到所選網路，請檢查路由器訊號。',
+                obtaining_ip: '已連上路由器，正在取得 IP…',
+                saved: 'Wi-Fi 連線成功，已儲存。',
+                saved_restarting: 'Wi-Fi 連線成功，已儲存。裝置即將重新啟動。',
+                restart_unconfirmed: 'Wi-Fi 連線成功，已儲存。如裝置仍未重新啟動，請重試。',
+                retry_restart: '重試重新啟動',
+                show_password: '顯示密碼',
+                hide_password: '隱藏密碼',
+                save_failed: '已連上 Wi-Fi，但裝置無法儲存網路設定。請再試一次。',
+                ip_timeout: '已連上路由器，但取得 IP 逾時。請檢查路由器的 DHCP 設定。',
+                unavailable: '暫時無法讀取連接結果，請確認手機仍連接裝置熱點後再試。'
+            },
+            'en-US': {
+                busy: 'The device is connecting to Wi-Fi. Please wait.',
+                firmware_upload: 'The device is receiving firmware. Finish the update before connecting to Wi-Fi.',
+                failed: 'Connection failed. Check the Wi-Fi password and signal.',
+                authentication: 'Wi-Fi authentication failed. Check the password and router security settings, then tap Connect again.',
+                auth_timeout: 'Router authentication timed out. Check the 2.4 GHz network and try again.',
+                retrying: 'The device is retrying the Wi-Fi connection…',
+                reconnecting: 'Waiting for your phone to reconnect to the device hotspot to check the result.',
+                no_network: 'The device could not find the selected network. Check the router signal.',
+                obtaining_ip: 'Connected to the router. Obtaining an IP address…',
+                saved: 'Wi-Fi connected and saved.',
+                saved_restarting: 'Wi-Fi connected and saved. The device will restart shortly.',
+                restart_unconfirmed: 'Wi-Fi connected and saved. If the device has not restarted, try again.',
+                retry_restart: 'Retry restart',
+                show_password: 'Show password',
+                hide_password: 'Hide password',
+                save_failed: 'Wi-Fi connected, but the device could not save it. Try again.',
+                ip_timeout: 'The router did not assign an IP address in time. Check its DHCP settings.',
+                unavailable: 'The result is unavailable. Reconnect to the device hotspot and try again.'
+            }
+        };
+
+        const passwordVisibility = document.getElementById('password-visibility');
+        const wifiRestartRetry = document.getElementById('wifi-restart-retry');
+        const wifiRequestKey = 'wifi_provisioning_request';
+
+        function getWifiMessages() {
+            const lang = document.getElementById('language').value;
+            return wifiMessages[lang] || wifiMessages['en-US'];
+        }
+
+        function updatePasswordVisibility() {
+            const messages = getWifiMessages();
+            passwordVisibility.textContent = password.type === 'password' ? messages.show_password : messages.hide_password;
+        }
+
+        passwordVisibility.addEventListener('click', () => {
+            password.type = password.type === 'password' ? 'text' : 'password';
+            updatePasswordVisibility();
+        });
+
+        function rememberWifiRequest(id) {
+            try {
+                if (id) {
+                    localStorage.setItem(wifiRequestKey, JSON.stringify({id, ssid: ssid.value, started: Date.now()}));
+                } else {
+                    localStorage.removeItem(wifiRequestKey);
+                }
+            } catch (_) {
+                // Polling in the current page still works without local storage.
+            }
+        }
+
+        function readWifiRequest() {
+            try {
+                const request = JSON.parse(localStorage.getItem(wifiRequestKey));
+                if (request && typeof request.id === 'string' && /^[a-z0-9-]{8,32}$/.test(request.id) &&
+                    Date.now() - request.started < 300000) {
+                    return request;
+                }
+            } catch (_) {
+                // A captive portal may disable local storage.
+            }
+            return null;
+        }
+
+        async function sendWifiCredentials(body, messages) {
+            let reply;
+            try {
+                reply = await fetchWifiJson('/submit', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body
+                });
+            } catch (_) {
+                // AP channel changes can interrupt the acknowledgment. The job ID is still valid.
+                return false;
+            }
+            if (!reply.success) {
+                rememberWifiRequest(null);
+                throw new Error(messages[reply.error] || reply.error || messages.failed);
+            }
+            return true;
+        }
+
+        async function waitForWifi(requestId, body, accepted, messages, connectingMessage) {
+            const deadline = Date.now() + 85000;
+            let retryUnseenRequest = Boolean(body) && !accepted;
+            while (Date.now() < deadline) {
+                let result;
+                try {
+                    result = await fetchWifiJson('/submit/status?id=' + requestId, undefined, 2500);
+                } catch (_) {
+                    wifiProgress.textContent = messages.reconnecting;
+                }
+                const status = result && result.status;
+                if (status === 'connected' || status === 'restarting') {
+                    return status;
+                }
+                if (status === 'failed') {
+                    rememberWifiRequest(null);
+                    throw new Error(messages[result.error] || messages.failed);
+                }
+                if (status === 'connecting') {
+                    retryUnseenRequest = false;
+                    wifiProgress.textContent = messages[result.stage] || connectingMessage;
+                } else if (status === 'unknown' && retryUnseenRequest) {
+                    retryUnseenRequest = false;
+                    await sendWifiCredentials(body, messages);
+                } else if (status === 'unknown' && !body) {
+                    rememberWifiRequest(null);
+                    return null;
+                }
+                await new Promise(resolve => setTimeout(resolve, 750));
+            }
+            throw new Error(messages.unavailable);
+        }
+
+        async function restoreWifiResult() {
+            try {
+                const result = await fetchWifiJson('/submit/status', undefined, 2000);
+                if (wifiBusy) return false;
+                if (result.status === 'connected' || result.status === 'restarting') {
+                    return followWifiRequest(result.id, undefined, result.status);
+                }
+                if (result.status === 'failed') {
+                    const messages = getWifiMessages();
+                    error.textContent = messages[result.error] || messages.failed;
+                }
+            } catch (_) {
+                // The page remains usable while the hotspot connection settles.
+            }
+            return false;
+        }
+
+        async function showWifiSuccess(requestId, status, messages) {
+            loadingOverlay.classList.add('complete');
+            wifiProgress.textContent = status === 'restarting' ? messages.saved_restarting : messages.saved;
+            if (status === 'restarting') {
+                rememberWifiRequest(null);
+                return;
+            }
+
+            async function requestRestart() {
+                wifiRestartRetry.hidden = true;
+                try {
+                    const reply = await fetchWifiJson('/submit/restart?id=' + requestId, {method: 'POST'});
+                    if (!reply.success) throw new Error('Restart was not accepted');
+                    wifiProgress.textContent = messages.saved_restarting;
+                    rememberWifiRequest(null);
+                } catch (_) {
+                    wifiProgress.textContent = messages.restart_unconfirmed;
+                    wifiRestartRetry.textContent = messages.retry_restart;
+                    wifiRestartRetry.hidden = false;
+                }
+            }
+
+            wifiRestartRetry.onclick = requestRestart;
+            // Let the visible page paint the success message before asking the device to restart.
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            await requestRestart();
+        }
+
+        async function followWifiRequest(requestId, body, knownStatus) {
+            wifiBusy = true;
+            updateWifiButton();
+            error.textContent = '';
+            loadingOverlay.classList.add('show');
+            wifiForm.setAttribute('aria-busy', 'true');
+
+            const lang = document.getElementById('language').value;
+            const connectingMessage = translations[lang].connecting;
+            wifiProgress.textContent = connectingMessage;
+            const messages = getWifiMessages();
+            try {
+                const accepted = body ? await sendWifiCredentials(body, messages) : true;
+                const status = knownStatus || await waitForWifi(requestId, body, accepted, messages, connectingMessage);
+                if (status) {
+                    wifiForm.removeAttribute('aria-busy');
+                    await showWifiSuccess(requestId, status, messages);
+                    return true;
+                }
+            } catch (err) {
+                error.textContent = err.message;
+            }
+            loadingOverlay.classList.remove('show');
+            wifiForm.removeAttribute('aria-busy');
+            wifiBusy = false;
+            updateWifiButton();
+            return false;
+        }
+
+        async function submitForm(event) {
+            event.preventDefault();
+            if (isPortalBusy() || !ssid.value) {
+                return;
+            }
+            const focused = document.activeElement;
+            if (focused === ssid || focused === password) focused.blur();
+            const requestId = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+            const body = JSON.stringify({ ssid: ssid.value, password: password.value, request_id: requestId });
+            rememberWifiRequest(requestId);
+            if (!await followWifiRequest(requestId, body)) {
+                if (error.textContent) error.scrollIntoView({block: 'nearest'});
+                loadAPList();
+            }
+        }
+
+        wifiForm.addEventListener('submit', submitForm);
+
+        // A mobile tap can dismiss the keyboard before a submit click is delivered.
+        // Activate the native submit button at the end of a tap, preserving Enter and validation.
+        let connectTouch = null;
+        function isConnectTap(touch) {
+            return connectTouch && touch && touch.identifier === connectTouch.identifier &&
+                Math.hypot(touch.screenX - connectTouch.screenX, touch.screenY - connectTouch.screenY) < 12;
+        }
+        button.addEventListener('touchstart', event => {
+            connectTouch = event.touches.length === 1 ? event.changedTouches[0] : null;
+        }, {passive: true});
+        button.addEventListener('touchmove', event => {
+            if (!isConnectTap(event.changedTouches[0])) connectTouch = null;
+        }, {passive: true});
+        button.addEventListener('touchcancel', () => { connectTouch = null; });
+        button.addEventListener('touchend', event => {
+            const tapped = event.touches.length === 0 && isConnectTap(event.changedTouches[0]);
+            connectTouch = null;
+            if (!tapped || button.disabled) return;
+            if (event.cancelable) event.preventDefault();
+            button.click();
+        }, {passive: false});
+
+        /**
+         * Submit advanced configuration form
+         */
+        async function submitAdvancedForm(event) {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const isOtaForm = form.id === 'ota-form';
+            const submit = document.getElementById(isOtaForm ? 'ota-save' : 'advanced_button');
+            if (isPortalBusy() || submit.disabled) return;
+            const error = form.querySelector('.error');
+            submit.disabled = true;
+            setSettingsBusy(true);
+            error.textContent = '';
+
+            const config = isOtaForm ? {
+                ota_url: form.elements.ota_url.value.trim(),
+                ota_auto: form.elements.ota_auto.value === 'true'
+            } : {
+                max_tx_power: parseInt(form.elements.max_tx_power.value, 10),
+                remember_bssid: form.elements.remember_bssid.checked,
+                sleep_mode: form.elements.sleep_mode.checked
+            };
+
+            try {
+                const data = await fetchWifiJson('/advanced/submit', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(config)
+                });
+                if (!data.success) {
+                    throw new Error(data.error || 'Save failed');
+                }
+            } catch (err) {
+                error.textContent = err.message;
+                showToast(err.message);
+                return;
+            } finally {
+                submit.disabled = false;
+                setSettingsBusy(false);
+            }
+            await rebootAfterSave();
+        }
+
+        const firmwareStatus = document.getElementById('firmware-status');
+        const firmwareVersion = document.getElementById('firmware-version');
+        const firmwareTransfer = document.getElementById('firmware-transfer');
+        const firmwareProgress = document.getElementById('firmware-progress');
+        const firmwarePercent = document.getElementById('firmware-percent');
+        const firmwareFile = document.getElementById('firmware-file');
+        const firmwareFileError = document.getElementById('firmware-file-error');
+        const firmwareUpload = document.getElementById('firmware-upload');
+        const firmwareReboot = document.getElementById('firmware-reboot');
+        let firmwareState;
+        let firmwareBusy = false;
+        let firmwareSession = null;
+
+        function firmwareTargetKey(data) {
+            // Keep the pending OTA target across updates from older firmware.
+            return 'ruio-firmware-target:' + data.device_id;
+        }
+
+        function readFirmwareTarget(data) {
+            try {
+                return JSON.parse(localStorage.getItem(firmwareTargetKey(data)));
+            } catch (_) {
+                return null;
+            }
+        }
+
+        function updateFirmwareButtons() {
+            const phase = firmwareState?.phase;
+            const locked = rebootPending || wifiBusy || settingsInProgress > 0 || firmwareBusy ||
+                phase === 'ready' || (phase === 'uploading' && !firmwareSession);
+            firmwareFile.disabled = locked || !!firmwareSession;
+            firmwareUpload.disabled = locked || !firmwareState || !firmwareFile.files.length ||
+                !firmwareFile.validity.valid;
+            firmwareUpload.value = firmwareSession && !firmwareBusy ? '继续上传' : '上传并校验';
+            updateWifiButton();
+        }
+
+        firmwareFile.addEventListener('change', () => {
+            const file = firmwareFile.files[0];
+            const error = file && !/\.bin$/i.test(file.name) ? '请选择应用固件 .bin 文件。' : '';
+            firmwareFile.setCustomValidity(error);
+            firmwareFileError.textContent = error;
+            updateFirmwareButtons();
+            if (file && !error && !firmwareState) loadFirmwareStatus();
+        });
+
+        function showFirmwareProgress(bytes, total) {
+            const percent = Math.min(100, Math.floor(bytes * 100 / total));
+            if (firmwareProgress.value !== percent) {
+                firmwareProgress.value = percent;
+                firmwarePercent.textContent = percent + '%';
+            }
+            firmwareTransfer.hidden = false;
+        }
+
+        function renderFirmwareStatus(data) {
+            firmwareState = data;
+            firmwareVersion.textContent = '当前运行版本 ' + (data.running?.version || '未知');
+            firmwareReboot.hidden = data.phase !== 'ready';
+            const failures = {
+                upload_expired: '上传长时间未继续，请重新上传。',
+                upload_failed: '设备写入或校验固件失败，请确认选择了本板的应用固件。'
+            };
+            const messages = {
+                uploading: data.received === data.total ? '正在等待设备校验…' : '正在接收和写入固件…',
+                ready: data.target ? '固件已校验，重启后应用版本 ' + data.target.version + '。' :
+                    '固件已校验，等待重启。',
+                failed: failures[data.error] || '上传中断或固件校验失败，设备将继续使用原固件。'
+            };
+            let message = messages[data.phase] || '';
+            if (data.total > 0) {
+                showFirmwareProgress(data.received, data.total);
+            } else if (data.phase === 'idle') {
+                firmwareTransfer.hidden = true;
+            }
+            const expected = readFirmwareTarget(data);
+            if (expected && data.phase === 'idle' && data.running) {
+                const actual = data.running;
+                if (actual.version === expected.version && actual.elf_sha256 === expected.elf_sha256 &&
+                    actual.address === expected.address) {
+                    message = '已确认设备正在运行更新后的固件。';
+                    try { localStorage.removeItem(firmwareTargetKey(data)); } catch (_) {}
+                } else {
+                    message = '升级固件尚未确认运行，目标版本 ' + expected.version + '。';
+                }
+            }
+            firmwareStatus.textContent = message;
+            updateFirmwareButtons();
+        }
+
+        async function watchFirmwareUpload() {
+            const deadline = Date.now() + 100000;
+            while (Date.now() < deadline && !firmwareSession && firmwareState?.phase === 'uploading') {
+                await new Promise(resolve => setTimeout(resolve, 1000));
+                try {
+                    const data = await fetchWifiJson('/firmware/status', {}, 3000);
+                    if (!firmwareSession) renderFirmwareStatus(data);
+                } catch (_) {}
+            }
+        }
+
+        async function loadFirmwareStatus() {
+            try {
+                const data = await fetchWifiJson('/firmware/status');
+                renderFirmwareStatus(data);
+                if (data.phase === 'uploading' && !firmwareSession) watchFirmwareUpload();
+            } catch (error) {
+                firmwareStatus.textContent = '无法读取设备状态，请重新连接热点后刷新页面。';
+                console.error('Error loading firmware status:', error);
+            }
+        }
+
+        async function sendFirmwarePart(url, options, timeout) {
+            for (let attempt = 0; ; ++attempt) {
+                try {
+                    return await fetchWifiJson(url, {method: 'POST', ...options}, timeout);
+                } catch (error) {
+                    const rejected = /^HTTP 4/.test(error.message) && error.message !== 'HTTP 408';
+                    if (rejected || attempt === 3) throw error;
+                    firmwareStatus.textContent = '传输暂时中断，正在重试…';
+                    await new Promise(resolve => setTimeout(resolve, 250 * 2 ** attempt));
+                }
+            }
+        }
+
+        async function uploadFirmware(event) {
+            event.preventDefault();
+            const file = firmwareFile.files[0];
+            if (firmwareUpload.disabled || rebootPending || wifiBusy || settingsInProgress > 0 || !file) return;
+            const {block_size: blockSize, max_size: maxSize} = firmwareState;
+            if (!file.size || file.size > maxSize || !Number.isSafeInteger(blockSize) || blockSize <= 0) {
+                firmwareStatus.textContent = '固件文件过大、为空或设备未提供上传参数。';
+                return;
+            }
+
+            firmwareBusy = true;
+            updateFirmwareButtons();
+            try {
+                if (!firmwareSession) {
+                    const nonce = crypto.getRandomValues(new Uint8Array(12));
+                    const id = Array.from(nonce, byte => byte.toString(16).padStart(2, '0')).join('');
+                    firmwareSession = {id, offset: 0};
+                }
+                const session = firmwareSession;
+                const uploading = '正在上传并写入固件…';
+                showFirmwareProgress(session.offset, file.size);
+                firmwareStatus.textContent = uploading;
+                while (session.offset < file.size) {
+                    const end = Math.min(session.offset + blockSize, file.size);
+                    const url = '/firmware/upload?id=' + session.id + '&offset=' + session.offset + '&total=' + file.size;
+                    const data = await sendFirmwarePart(url, {
+                        headers: {'Content-Type': 'application/octet-stream'},
+                        body: file.slice(session.offset, end)
+                    }, 10000);
+                    if (data.phase === 'failed') {
+                        firmwareSession = null;
+                        renderFirmwareStatus(data);
+                        return;
+                    }
+                    if (data.received !== end) throw new Error('Unexpected firmware offset');
+                    session.offset = data.received;
+                    showFirmwareProgress(session.offset, file.size);
+                    if (firmwareStatus.textContent !== uploading) firmwareStatus.textContent = uploading;
+                }
+                firmwareStatus.textContent = '固件已全部写入，正在校验…';
+                const data = await sendFirmwarePart('/firmware/finish?id=' + session.id, {}, 20000);
+                firmwareSession = null;
+                renderFirmwareStatus(data);
+            } catch (error) {
+                if (error.message === 'HTTP 409' || error.message === 'HTTP 400') {
+                    firmwareSession = null;
+                    await loadFirmwareStatus();
+                    if (firmwareState?.phase !== 'ready') {
+                        firmwareStatus.textContent = '设备拒绝了当前上传。请确认固件文件和设备状态后重试。';
+                    }
+                } else {
+                    firmwareStatus.textContent = '传输中断。请确认热点仍连接，再点「继续上传」。';
+                }
+            } finally {
+                firmwareBusy = false;
+                updateFirmwareButtons();
+                loadAPList();
+            }
+        }
+
+        function rebootForFirmware() {
+            if (firmwareState?.phase === 'ready') rebootPortal(true);
+        }
+
+        async function rebootAfterSave() {
+            const restarted = await rebootPortal(true, '已保存，正在重启并连接已保存的 Wi-Fi…');
+            if (!restarted) {
+                portalActionStatus.textContent = '设置已保存。请点「退出热点并重启」应用设置。';
+            }
+            return restarted;
+        }
+
+        async function rebootPortal(confirmed, message = '设备正在重启…') {
+            if (portalReboot.disabled || (!confirmed && !confirm('退出配置热点并重启设备？'))) return false;
+            if (firmwareState?.phase === 'ready' && firmwareState.target) {
+                try {
+                    localStorage.setItem(firmwareTargetKey(firmwareState), JSON.stringify(firmwareState.target));
+                } catch (_) {}
+            }
+            rebootPending = true;
+            updateFirmwareButtons();
+            portalActionStatus.textContent = firmwareState?.phase === 'ready'
+                ? '正在重启。设备启动后可再次进入配网页确认运行版本。' : message;
+            try {
+                const data = await fetchWifiJson('/reboot', {method: 'POST'}, 3500);
+                if (!data.success) throw new Error('Restart failed');
+                return true;
+            } catch (error) {
+                portalActionStatus.textContent = error.message === 'HTTP 409'
+                    ? '设备正在连接 Wi-Fi 或接收固件，请稍后再试。'
+                    : '未收到重启确认。如果设备热点仍可连接，请重试。';
+                rebootPending = false;
+                updateFirmwareButtons();
+                return false;
+            }
+        }
+
+        const wakeWordTabButton = document.getElementById('wake-word-tab-button');
+        const wakeWordText = document.getElementById('wake-word-text');
+        const wakeWordCommand = document.getElementById('wake-word-command');
+        const wakeWordStatus = document.getElementById('wake-word-status');
+        const wakeWordSave = document.getElementById('wake-word-save');
+        const wakeWordReset = document.getElementById('wake-word-reset');
+
+        function showWakeWordConfig(data) {
+            wakeWordText.value = data.text;
+            wakeWordCommand.value = data.command;
+            wakeWordReset.disabled = !data.custom;
+        }
+
+        async function loadWakeWordConfig() {
+            try {
+                const response = await fetch('/wake-word/config', {cache: 'no-store'});
+                if (!response.ok) return;
+                showWakeWordConfig(await response.json());
+                wakeWordTabButton.disabled = false;
+            } catch (error) {
+                console.error('Error loading wake word:', error);
+            }
+        }
+
+        function submitWakeWordConfig(event) {
+            event.preventDefault();
+            saveWakeWordConfig({
+                text: wakeWordText.value.trim(),
+                command: wakeWordCommand.value.trim().replace(/\s+/g, ' ')
+            });
+        }
+
+        async function saveWakeWordConfig(config) {
+            if (isPortalBusy() || wakeWordSave.disabled) return;
+            const resetWasDisabled = wakeWordReset.disabled;
+            wakeWordSave.disabled = true;
+            wakeWordReset.disabled = true;
+            setSettingsBusy(true);
+            wakeWordStatus.textContent = '正在保存…';
+            try {
+                const response = await fetch('/wake-word/config', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(config)
+                });
+                if (response.status === 400) {
+                    throw new Error('请检查名称和识别词。中文识别词填写无声调拼音。');
+                }
+                if (!response.ok) throw new Error('设备未能保存设置。');
+                showWakeWordConfig(await response.json());
+            } catch (error) {
+                wakeWordSave.disabled = false;
+                wakeWordReset.disabled = resetWasDisabled;
+                wakeWordStatus.textContent = error.message;
+                return;
+            } finally {
+                setSettingsBusy(false);
+            }
+
+            const savedResetDisabled = wakeWordReset.disabled;
+            wakeWordReset.disabled = true;
+            wakeWordStatus.textContent = '已保存，正在重启…';
+            if (!await rebootAfterSave()) {
+                wakeWordSave.disabled = false;
+                wakeWordReset.disabled = savedResetDisabled;
+                wakeWordStatus.textContent = '已保存，请点「退出热点并重启」以应用唤醒词。';
+            }
+        }
+
+        const dollForm = document.getElementById('doll-form');
+        const dollSettings = document.getElementById('doll-settings');
+        const dollSave = document.getElementById('doll-save');
+        const dollStatus = document.getElementById('doll-status');
+        const dollChannelFields = [
+            ['amplitude_deg', '动作幅度 (°)', 1, 90],
+            ['hold_ms', '停留时间 (ms)', 150, 1500],
+            ['count', '运动次数', 1, 10],
+            ['min_deg', '最小角度 (°)', -90, 0],
+            ['max_deg', '最大角度 (°)', 0, 90],
+            ['low_us', '最小脉宽 (µs)', 500, 1499],
+            ['center_us', '中位脉宽 (µs)', 501, 2499],
+            ['high_us', '最大脉宽 (µs)', 1501, 2500]
+        ];
+
+        function addDollField(parent, name, title, input) {
+            const label = document.createElement('label');
+            input.name = name;
+            label.append(document.createTextNode(title), input);
+            parent.append(label);
+            return label;
+        }
+
+        function renderDollChannel(channel) {
+            const panel = document.createElement('details');
+            panel.className = 'doll-channel';
+            const summary = document.createElement('summary');
+            const fields = document.createElement('div');
+            fields.className = 'doll-fields';
+            panel.append(summary, fields);
+
+            const role = document.createElement('select');
+            const roles = ['不参与动作', '左手', '右手', '左脚', '右脚', '脖子', '尾巴', '其他用途'];
+            roles.forEach((text, value) => role.add(new Option(text, value)));
+            role.value = channel.role;
+            addDollField(fields, 'role', '用途', role);
+
+            const name = document.createElement('input');
+            name.value = channel.custom_name;
+            const nameLabel = addDollField(fields, 'custom_name', '自定义用途名称', name);
+            function updateRole() {
+                const custom = Number(role.value) === 7;
+                nameLabel.hidden = !custom;
+                name.required = custom;
+                const roleName = (custom && name.value.trim()) || roles[role.value];
+                summary.textContent = `${channel.pin} / CH${channel.channel} / ${roleName}`;
+            }
+            role.addEventListener('change', updateRole);
+            name.addEventListener('input', updateRole);
+            updateRole();
+
+            const reversed = document.createElement('input');
+            reversed.type = 'checkbox';
+            reversed.checked = channel.reversed;
+            addDollField(fields, 'reversed', '反向 ', reversed);
+
+            const afterMotion = document.createElement('select');
+            afterMotion.add(new Option('保持使能', 'hold'));
+            afterMotion.add(new Option('解除使能', 'release'));
+            afterMotion.value = channel.release_after_motion ? 'release' : 'hold';
+            afterMotion.title = '解除使能时，最终回中或定位后等待停留时间，再停止 PWM 输出。';
+            addDollField(fields, 'after_motion', '运动后状态', afterMotion);
+
+            for (const [key, title, min, max] of dollChannelFields) {
+                const input = document.createElement('input');
+                input.type = 'number';
+                input.min = min;
+                input.max = max;
+                input.required = true;
+                input.value = channel[key];
+                addDollField(fields, key, title, input);
+            }
+            return panel;
+        }
+
+        const dollTabButton = document.getElementById('doll-tab-button');
+
+        async function loadDollConfig() {
+            try {
+                const response = await fetch('/doll/config', {cache: 'no-store'});
+                if (!response.ok) return;
+                const config = await response.json();
+                document.getElementById('doll-channels').replaceChildren(...config.channels.map(renderDollChannel));
+                dollSettings.disabled = false;
+                dollSave.disabled = false;
+                dollTabButton.disabled = false;
+            } catch (err) {
+                console.error('Error loading doll config:', err);
+            }
+        }
+
+        async function saveDollConfig(event) {
+            event.preventDefault();
+            if (isPortalBusy() || dollSave.disabled) return;
+            const config = {channels: []};
+            const panels = document.querySelectorAll('.doll-channel');
+            for (const panel of panels) {
+                const field = key => panel.querySelector(`[name="${key}"]`);
+                const channel = {
+                    role: Number(field('role').value),
+                    reversed: field('reversed').checked,
+                    custom_name: field('custom_name').value,
+                    release_after_motion: field('after_motion').value === 'release'
+                };
+                for (const [key] of dollChannelFields) {
+                    channel[key] = field(key).valueAsNumber;
+                }
+                if (!(channel.low_us < channel.center_us && channel.center_us < channel.high_us)) {
+                    panel.open = true;
+                    dollStatus.textContent = '脉宽须满足最小脉宽 < 中位脉宽 < 最大脉宽。';
+                    field('center_us').focus();
+                    return;
+                }
+                config.channels.push(channel);
+            }
+            dollSettings.disabled = true;
+            dollSave.disabled = true;
+            setSettingsBusy(true);
+            dollStatus.textContent = '正在保存…';
+            try {
+                const response = await fetch('/doll/config', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(config)
+                });
+                if (!response.ok) throw new Error(await response.text());
+                const data = await response.json();
+                if (!data.success) throw new Error('设备未确认保存');
+            } catch (err) {
+                dollStatus.textContent = '保存失败。' + err.message;
+                showToast(dollStatus.textContent);
+                return;
+            } finally {
+                dollSettings.disabled = false;
+                dollSave.disabled = false;
+                setSettingsBusy(false);
+            }
+            dollStatus.textContent = '已保存玩偶参数。';
+            await rebootAfterSave();
+        }
+
+        dollForm.addEventListener('invalid', event => {
+            const panel = event.target.closest('.doll-channel');
+            if (panel) panel.open = true;
+        }, true);
+
+        // ========== UI Functions ==========
+        
+        /**
+         * Switch between tabs
+         */
+        function switchTab(tabName) {
+            const panelId = tabName + '-tab';
+            document.querySelectorAll('.tab-content').forEach(content => {
+                content.classList.toggle('active', content.id === panelId);
+            });
+            document.querySelectorAll('.tab').forEach(tab => {
+                const active = tab.getAttribute('aria-controls') === panelId;
+                tab.classList.toggle('active', active);
+                tab.setAttribute('aria-pressed', String(active));
+            });
+            document.querySelectorAll('[data-save-tab]').forEach(save => {
+                save.hidden = save.dataset.saveTab !== tabName;
+            });
+        }
+
+        /**
+         * Show toast notification
+         */
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            toast.textContent = message;
+            toast.classList.add('show');
+            setTimeout(() => {
+                toast.classList.remove('show');
+            }, 3000);
+        }
+
+        /**
+         * Load advanced configuration from server
+         */
+        async function loadAdvancedConfig(formId) {
+            const data = await fetchWifiJson('/advanced/config');
+            if (!formId || formId === 'ota-form') {
+                document.getElementById('ota_url').value = data.ota_url || '';
+                document.getElementById('ota_auto').value = String(data.ota_auto !== false);
+                document.getElementById('ota-save').disabled = false;
+            }
+            if (!formId || formId === 'advanced-form') {
+                if (data.max_tx_power) {
+                    document.getElementById('max_tx_power').value = data.max_tx_power;
+                }
+                if (data.remember_bssid !== undefined) {
+                    document.getElementById('remember_bssid').checked = data.remember_bssid;
+                }
+                if (data.sleep_mode !== undefined) {
+                    document.getElementById('sleep_mode').checked = data.sleep_mode;
+                }
+                document.getElementById('advanced_button').disabled = false;
+            }
+        }
+
+        // ========== Initialization ==========
+        
+        /**
+         * Initialize page on DOM load
+         */
+        document.addEventListener('DOMContentLoaded', async () => {
+            // Get language setting from URL parameters
+            const urlParams = new URLSearchParams(window.location.search);
+            const langParam = urlParams.get('lang');
+            
+            // Get browser language
+            const browserLang = navigator.language || navigator.userLanguage;
+            
+            // Priority: URL parameter > local storage > browser language setting
+            let storedLang;
+            try {
+                storedLang = localStorage.getItem('preferred_language');
+            } catch (_) {
+                // The query string or browser locale is enough in a captive portal.
+            }
+            const savedLang = langParam || storedLang || getSupportedLanguage(browserLang);
+            document.getElementById('language').value = savedLang;
+            changeLanguage();
+            updateWifiButton();
+            const firmwarePage = window.location.hash === '#firmware';
+            const pendingWifiRequest = firmwarePage ? null : readWifiRequest();
+            if (pendingWifiRequest) {
+                if (!ssid.value && typeof pendingWifiRequest.ssid === 'string') ssid.value = pendingWifiRequest.ssid;
+                if (await followWifiRequest(pendingWifiRequest.id)) return;
+            } else if (await restoreWifiResult()) {
+                return;
+            }
+            if (firmwarePage) {
+                switchTab('firmware');
+                await loadFirmwareStatus();
+            }
+            await loadSavedList();
+            await loadAPList();
+            try {
+                await loadAdvancedConfig();
+            } catch (error) {
+                document.querySelector('#ota-form .error').textContent = '无法读取固件更新设置，请刷新页面。';
+                document.querySelector('#advanced-form .error').textContent = '无法读取高级设置，请刷新页面。';
+                console.error('Error loading advanced config:', error);
+            }
+            if (!firmwarePage) await loadFirmwareStatus();
+            if (!wakeWordTabButton.hidden) await loadWakeWordConfig();
+            if (!dollTabButton.hidden) await loadDollConfig();
+        });
+
+        /**
+         * Handle browser back button
+         */
+        window.addEventListener('pageshow', (event) => {
+            if (event.persisted) {
+                loadSavedList();
+            }
+        });
+
+        /**
+         * Enable SSID input (fix iOS bug)
+         */
+        ssid.addEventListener('input', () => {
+            error.textContent = '';
+            updateWifiButton();
+        });
+        password.addEventListener('input', () => { error.textContent = ''; });
+        ssid.addEventListener('focus', () => ssid.removeAttribute('readonly'), {once: true});
+        ssid.addEventListener('touchstart', () => {
+            ssid.removeAttribute('readonly');
+            ssid.focus();
+        }, {once: true});
+    </script>
+</body>
+</html>

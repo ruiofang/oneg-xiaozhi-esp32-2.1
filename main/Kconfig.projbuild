@@ -1,0 +1,585 @@
+menu "Xiaozhi Assistant"
+
+config OTA_URL
+    string "Default OTA URL"
+    default "https://api.tenclass.net/xiaozhi/ota/"
+    help
+        The application will access this URL to check for new firmwares and server address.
+
+choice
+    prompt "Flash Assets"
+    default FLASH_DEFAULT_ASSETS
+    help
+        Select the assets to flash.
+
+    config FLASH_NONE_ASSETS
+        bool "Do not flash assets"
+    config FLASH_DEFAULT_ASSETS
+        bool "Flash Default Assets"
+    config FLASH_CUSTOM_ASSETS
+        bool "Flash Custom Assets"
+endchoice
+
+config CUSTOM_ASSETS_FILE
+    depends on FLASH_CUSTOM_ASSETS
+    string "Custom Assets File"
+    default "assets.bin"
+    help
+        The custom assets file to flash.
+        It can be a local file relative to the project directory or a remote url.
+
+choice
+    prompt "Default Language"
+    default LANGUAGE_ZH_CN
+    help
+        Select device display language
+
+    config LANGUAGE_ZH_CN
+        bool "Chinese"
+    config LANGUAGE_ZH_TW
+        bool "Chinese Traditional"
+    config LANGUAGE_EN_US
+        bool "English"
+    config LANGUAGE_JA_JP
+        bool "Japanese"
+    config LANGUAGE_KO_KR
+        bool "Korean"
+    config LANGUAGE_VI_VN
+        bool "Vietnamese"
+    config LANGUAGE_TH_TH
+        bool "Thai"
+    config LANGUAGE_DE_DE
+        bool "German"
+    config LANGUAGE_FR_FR
+        bool "French"
+    config LANGUAGE_ES_ES
+        bool "Spanish"
+    config LANGUAGE_IT_IT
+        bool "Italian"
+    config LANGUAGE_RU_RU
+        bool "Russian"
+    config LANGUAGE_AR_SA
+        bool "Arabic"
+    config LANGUAGE_HI_IN
+        bool "Hindi"
+    config LANGUAGE_PT_PT
+        bool "Portuguese"
+    config LANGUAGE_PL_PL
+        bool "Polish"
+    config LANGUAGE_CS_CZ
+        bool "Czech"
+    config LANGUAGE_FI_FI
+        bool "Finnish"
+    config LANGUAGE_TR_TR
+        bool "Turkish"
+    config LANGUAGE_ID_ID
+        bool "Indonesian"
+    config LANGUAGE_UK_UA
+        bool "Ukrainian"
+    config LANGUAGE_RO_RO
+        bool "Romanian"
+    config LANGUAGE_BG_BG
+        bool "Bulgarian"
+    config LANGUAGE_CA_ES
+        bool "Catalan"
+    config LANGUAGE_DA_DK
+        bool "Danish"
+    config LANGUAGE_EL_GR
+        bool "Greek"
+    config LANGUAGE_FA_IR
+        bool "Persian"
+    config LANGUAGE_FIL_PH
+        bool "Filipino"
+    config LANGUAGE_HE_IL
+        bool "Hebrew"
+    config LANGUAGE_HR_HR
+        bool "Croatian"
+    config LANGUAGE_HU_HU
+        bool "Hungarian"
+    config LANGUAGE_MS_MY
+        bool "Malay"
+    config LANGUAGE_NB_NO
+        bool "Norwegian"
+    config LANGUAGE_NL_NL
+        bool "Dutch"
+    config LANGUAGE_SK_SK
+        bool "Slovak"
+    config LANGUAGE_SL_SI
+        bool "Slovenian"
+    config LANGUAGE_SV_SE
+        bool "Swedish"
+    config LANGUAGE_SR_RS
+        bool "Serbian"
+endchoice
+
+choice BOARD_TYPE
+    prompt "Board Type"
+    default BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
+    help
+        Board type. 开发板类型    
+    config BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
+        bool "ONE-G-ESP32-S3CAM-4G V2.1"
+        depends on IDF_TARGET_ESP32S3
+endchoice
+
+rsource "boards/one-g-s3cam-4g-v2.1/Kconfig.defaults"
+
+choice DISPLAY_STYLE
+    prompt "Select display style"
+    default USE_DEFAULT_MESSAGE_STYLE
+    help
+        Select display style for Xiaozhi device
+
+    config USE_DEFAULT_MESSAGE_STYLE
+        bool "Enable default message style"
+
+    config USE_WECHAT_MESSAGE_STYLE
+        bool "Enable WeChat Message Style"
+endchoice
+
+choice WAKE_WORD_TYPE
+    prompt "Wake Word Implementation Type"
+    default USE_CUSTOM_WAKE_WORD if BOARD_TYPE_ONE_G_S3CAM_4G_V2_1 && SPIRAM
+    default USE_AFE_WAKE_WORD if (IDF_TARGET_ESP32S3 || IDF_TARGET_ESP32P4) && SPIRAM
+    default WAKE_WORD_DISABLED
+    help
+        Choose the type of wake word implementation to use
+
+    config WAKE_WORD_DISABLED
+        bool "Disabled"
+        help
+            Disable wake word detection
+
+    config USE_ESP_WAKE_WORD
+        bool "Wakenet model without AFE"
+        depends on IDF_TARGET_ESP32C3 || IDF_TARGET_ESP32C5 || IDF_TARGET_ESP32C6 || (IDF_TARGET_ESP32 && SPIRAM)
+        help
+            Support ESP32 C3、ESP32 C5 与 ESP32 C6, and (ESP32 with PSRAM)
+
+    config USE_AFE_WAKE_WORD
+        bool "Wakenet model with AFE"
+        depends on (IDF_TARGET_ESP32S3 || IDF_TARGET_ESP32P4) && SPIRAM
+        help
+            Support AEC if available, requires ESP32 S3 and PSRAM
+
+    config USE_CUSTOM_WAKE_WORD
+        bool "Multinet model (Custom Wake Word)"
+        depends on (IDF_TARGET_ESP32S3 || IDF_TARGET_ESP32P4) && SPIRAM
+        help
+            Requires ESP32 S3 and PSRAM
+            Also select a MultiNet model under Component config -> ESP Speech
+            Recognition. Chinese pinyin wake words require a Chinese model;
+            selecting None will prevent the assets image from being generated.
+            With the ONE-G assets partition and material-eye GIFs, prefer
+            MultiNet5 quant8 initially and check the final assets image size.
+
+endchoice
+
+config CUSTOM_WAKE_WORD
+    string "Custom Wake Word"
+    default "ni hao wan ji" if BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
+    default "xiao tu dou"
+    depends on USE_CUSTOM_WAKE_WORD
+    help
+        Custom Wake Word, use pinyin for Chinese, separated by spaces
+
+config CUSTOM_WAKE_WORD_DISPLAY
+    string "Custom Wake Word Display"
+    default "你好万机" if BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
+    default "小土豆"
+    depends on USE_CUSTOM_WAKE_WORD
+    help
+        Greeting sent to the server after wake word detection
+
+config CUSTOM_WAKE_WORD_THRESHOLD
+    int "Custom Wake Word Threshold (%)"
+    default 20
+    range 1 99
+    depends on USE_CUSTOM_WAKE_WORD
+    help
+        Custom Wake Word Threshold, range 1-99, the smaller the more sensitive, default 20
+
+config SEND_WAKE_WORD_DATA
+    bool "Send Wake Word Data"
+    default y
+    depends on USE_AFE_WAKE_WORD || USE_CUSTOM_WAKE_WORD
+    help
+        Send wake word data to the server as the first message of the conversation and wait for response
+
+config USE_AUDIO_PROCESSOR
+    bool "Enable Audio Noise Reduction"
+    default y
+    depends on (IDF_TARGET_ESP32S3 || IDF_TARGET_ESP32P4) && SPIRAM
+    help
+        Requires ESP32 S3 and PSRAM
+
+config USE_DEVICE_AEC
+    bool "Enable Device-Side AEC"
+    default y
+    depends on USE_AUDIO_PROCESSOR && BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
+    help
+        To work properly, device-side AEC requires a clean output reference path from the speaker signal and physical acoustic isolation between the microphone and speaker.
+
+config USE_SERVER_AEC
+    bool "Enable Server-Side AEC (Unstable)"
+    default n
+    depends on USE_AUDIO_PROCESSOR
+    help
+        To work perperly, server-side AEC requires server support
+
+config USE_AUDIO_DEBUGGER
+    bool "Enable Audio Debugger"
+    default n
+    help
+        Enable audio debugger, send audio data through UDP to the host machine
+
+config AUDIO_DEBUG_UDP_SERVER
+    string "Audio Debug UDP Server Address"
+    default "192.168.2.100:8000"
+    depends on USE_AUDIO_DEBUGGER
+    help
+        UDP server address, format: IP:PORT, used to receive audio debugging data
+
+config USE_ACOUSTIC_WIFI_PROVISIONING
+    bool "Enable Acoustic WiFi Provisioning"
+    default n
+    help
+        Enable acoustic WiFi provisioning, use audio signal to transmit WiFi configuration data
+
+config RECEIVE_CUSTOM_MESSAGE
+    bool "Enable Custom Message Reception"
+    default n
+    help
+        Enable custom message reception, allow the device to receive custom messages from the server (preferably through the MQTT protocol)
+
+menu "Camera Configuration"
+    depends on !IDF_TARGET_ESP32
+
+    comment "Warning: Please read the help text before modifying these settings."
+
+    config XIAOZHI_ENABLE_HARDWARE_JPEG_ENCODER
+        bool "Enable Hardware JPEG Encoder"
+        default y
+        depends on SOC_JPEG_ENCODE_SUPPORTED
+        help
+            Use hardware JPEG encoder on ESP32-P4 to encode image to JPEG.
+            See https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/api-reference/peripherals/jpeg.html for more details.
+
+    config XIAOZHI_ENABLE_CAMERA_DEBUG_MODE
+        bool "Enable Camera Debug Mode"
+        default y if BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
+        default n
+        help
+            Enable camera debug mode, print camera debug information to the console.
+            Only works on boards that support camera.
+
+    config XIAOZHI_ENABLE_CAMERA_ENDIANNESS_SWAP
+        bool "Enable software camera buffer endianness swapping (USE WITH CAUTION)"
+        default n
+        depends on !CAMERA_SENSOR_SWAP_PIXEL_BYTE_ORDER
+        help
+            This option treats the camera buffer as a uint16_t[] array and performs byte-swapping (endianness conversion) on each element.
+
+            Should only be modified by development board integration engineers.
+
+            **Incorrect usage may result in incorrect image colors!**
+
+            ATTENTION: If the option CAMERA_SENSOR_SWAP_PIXEL_BYTE_ORDER is available for your sensor, please use that instead.
+
+    menuconfig XIAOZHI_ENABLE_ROTATE_CAMERA_IMAGE
+        bool "Enable Camera Image Rotation"
+        depends on !BOARD_TYPE_ONE_G_S3CAM_4G_V2_1 || ONE_G_CAMERA_ROTATION_0
+        default n
+        help
+            Enable camera image rotation, rotate the camera image to the correct orientation.
+            - On ESP32-P4, rotation is handled by PPA hardware.
+            - On other chips, rotation is done in software with performance cost.
+            - For 180° rotation, use HFlip + VFlip instead of this option.
+
+    if XIAOZHI_ENABLE_ROTATE_CAMERA_IMAGE
+        choice XIAOZHI_CAMERA_IMAGE_ROTATION_ANGLE
+            prompt "Camera Image Rotation Angle (clockwise)"
+            default XIAOZHI_CAMERA_IMAGE_ROTATION_ANGLE_90
+            help
+                Camera image rotation angle.
+            config XIAOZHI_CAMERA_IMAGE_ROTATION_ANGLE_90
+                bool "90°"
+            config XIAOZHI_CAMERA_IMAGE_ROTATION_ANGLE_270
+                bool "270°"
+            comment "For 180° rotation, use HFlip + VFlip instead of this option"
+        endchoice
+    endif
+endmenu
+
+menu "ONE-G S3CAM 4G"
+    depends on BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
+
+    config ONE_G_BOOT_WIFI_CONFIG_HOLD_SEC
+        int "BOOT Wi-Fi configuration hold time (BOOT 配网长按时长, 秒)"
+        depends on BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
+        range 1 29
+        default 5
+        help
+            按住 BOOT 键达到设定时间后显示配网提示，松手进入配网。
+            该时长必须小于恢复出厂长按时长。
+
+    config ONE_G_BOOT_FACTORY_RESET_HOLD_SEC
+        int "BOOT factory reset hold time (BOOT 恢复出厂长按时长, 秒)"
+        depends on BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
+        range 2 30
+        default 10
+        help
+            继续按住 BOOT 键达到设定时间后显示恢复出厂提示，松手执行。
+            该时长必须大于配网长按时长。
+
+    choice ONE_G_UART1_DEVICE
+        prompt "UART1 device (4G / 舵机扩展板)"
+        depends on BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
+        default ONE_G_UART1_4G
+        help
+            UART1 uses GPIO43 TX and GPIO44 RX. Select the device connected
+            to these pins. The servo option uses Wi-Fi for networking.
+
+        config ONE_G_UART1_4G
+            bool "ML307 4G modem (4G 模组)"
+
+        config ONE_G_UART1_SERVO
+            bool "STC32G PWM servo board (舵机扩展板)"
+    endchoice
+
+    rsource "boards/one-g-s3cam-4g-v2.1/Kconfig.servo"
+
+    choice ONE_G_CAMERA_SENSOR
+        prompt "DVP camera sensor (摄像头型号)"
+        depends on BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
+        default ONE_G_CAMERA_AUTO_DETECT
+        help
+            自动识别支持更换兼容模组。固定型号只探测所选传感器，
+            仍读取芯片 ID 确认实际型号。保存后需要重新编译并烧录。
+
+        config ONE_G_CAMERA_AUTO_DETECT
+            bool "Auto detect (自动识别)"
+            select CAMERA_GC0308
+            select CAMERA_GC0308_AUTO_DETECT_DVP_INTERFACE_SENSOR
+            select CAMERA_GC2145
+            select CAMERA_GC2145_AUTO_DETECT_DVP_INTERFACE_SENSOR
+            select CAMERA_OV2640
+            select CAMERA_OV2640_AUTO_DETECT_DVP_INTERFACE_SENSOR
+            select CAMERA_OV3660
+            select CAMERA_OV3660_AUTO_DETECT_DVP_INTERFACE_SENSOR
+            select CAMERA_OV5640
+            select CAMERA_OV5640_AUTO_DETECT_DVP_INTERFACE_SENSOR
+
+        config ONE_G_CAMERA_FIXED_GC0308
+            bool "GC0308"
+            select CAMERA_GC0308
+            select CAMERA_GC0308_AUTO_DETECT_DVP_INTERFACE_SENSOR
+
+        config ONE_G_CAMERA_FIXED_GC2145
+            bool "GC2145"
+            select CAMERA_GC2145
+            select CAMERA_GC2145_AUTO_DETECT_DVP_INTERFACE_SENSOR
+
+        config ONE_G_CAMERA_FIXED_OV2640
+            bool "OV2640"
+            select CAMERA_OV2640
+            select CAMERA_OV2640_AUTO_DETECT_DVP_INTERFACE_SENSOR
+
+        config ONE_G_CAMERA_FIXED_OV3660
+            bool "OV3660"
+            select CAMERA_OV3660
+            select CAMERA_OV3660_AUTO_DETECT_DVP_INTERFACE_SENSOR
+
+        config ONE_G_CAMERA_FIXED_OV5640
+            bool "OV5640"
+            select CAMERA_OV5640
+            select CAMERA_OV5640_AUTO_DETECT_DVP_INTERFACE_SENSOR
+    endchoice
+
+    choice ONE_G_CAMERA_ORIENTATION
+        prompt "Camera orientation (摄像头方向)"
+        depends on BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
+        default ONE_G_CAMERA_ROTATION_180
+        help
+            根据摄像头模组的安装位置，顺时针旋转拍摄画面。
+            同时应用于本机屏幕预览和上传给 AI 的照片。
+
+        config ONE_G_CAMERA_ROTATION_0
+            bool "0 degrees (原始方向)"
+        config ONE_G_CAMERA_ROTATION_90
+            bool "90 degrees (顺时针 90 度)"
+        config ONE_G_CAMERA_ROTATION_180
+            bool "180 degrees (旋转 180 度)"
+        config ONE_G_CAMERA_ROTATION_270
+            bool "270 degrees (顺时针 270 度)"
+    endchoice
+
+    config ONE_G_VOICE_INTERRUPT_SENSITIVITY
+        int "Voice interruption sensitivity (语音打断灵敏度, %)"
+        depends on BOARD_TYPE_ONE_G_S3CAM_4G_V2_1 && USE_DEVICE_AEC
+        range 1 100
+        default 20
+        help
+            播放期间，AEC处理后的麦克风信号上传音量百分比。
+            数值越小，上行信号衰减越强，越不容易触发服务端语音打断；
+            数值越大，越容易打断。100表示不做额外衰减。
+            默认20；旧版固定为37.5%，可设38近似恢复。
+            仍易误打断时可尝试15，难以打断时适当调高。
+            同样作用于播放结束后约200ms的尾音窗口，之后恢复正常录音音量。
+            只调节播放期上传音量，不修改服务端的VAD/ASR判定阈值，
+            也不影响PEK按键打断或待机唤醒词灵敏度。
+
+    config ONE_G_OTA_URL
+        string "ONE-G firmware OTA URL"
+        default "http://120.27.145.121:8090/xiaozhi/AI_Board_V2.1/CAA/OTA/" if BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
+        help
+            Firmware OTA manifest URL for the ONE-G V2.1 board. It can be
+            changed here in menuconfig or directly in sdkconfig.
+
+    choice DISPLAY_LCD_ONE_G
+        prompt "LCD Display Type"
+        default DISPLAY_USE_GC9D01 if BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
+        default DISPLAY_USE_ST7789
+        help
+            选择LCD显示屏类型
+        config DISPLAY_USE_GC9D01
+            bool "Use GC9D01 LCD (160x160)"
+        config DISPLAY_USE_GC9A01
+            bool "Use GC9A01 LCD (240x240)"
+        config DISPLAY_USE_ST7789
+            bool "Use ST7789 LCD (240x240)"
+        config DISPLAY_USE_ST7789_240X320
+            bool "Use ST7789 LCD (240x320)"
+    endchoice
+
+    choice ONE_G_LCD_ORIENTATION
+        prompt "LCD orientation (屏幕方向)"
+        default ONE_G_LCD_ROTATION_0
+        help
+            相对于所选屏幕型号原有默认方向旋转，0 度保持原来的显示方向。
+            90/270 度会自动交换逻辑宽高，240x320 屏幕变为 320x240。
+            显示偏移会随方向自动调整，适用于普通界面及所有表情模式。
+
+        config ONE_G_LCD_ROTATION_0
+            bool "0 degrees (默认方向)"
+        config ONE_G_LCD_ROTATION_90
+            bool "90 degrees (旋转 90 度)"
+        config ONE_G_LCD_ROTATION_180
+            bool "180 degrees (旋转 180 度)"
+        config ONE_G_LCD_ROTATION_270
+            bool "270 degrees (旋转 270 度)"
+        config ONE_G_LCD_ROTATION_CUSTOM
+            bool "Custom (自定义镜像与 XY 交换)"
+    endchoice
+
+    if ONE_G_LCD_ROTATION_CUSTOM
+        config ONE_G_LCD_CUSTOM_MIRROR_X
+            bool "Mirror panel X axis (镜像面板 X 轴)"
+            default n if DISPLAY_USE_GC9D01
+            default y
+            help
+                直接设置面板 X 镜像位；与 XY 交换组合使用时，轴对应关系会改变。
+
+        config ONE_G_LCD_CUSTOM_MIRROR_Y
+            bool "Mirror panel Y axis (镜像面板 Y 轴)"
+            default y if DISPLAY_USE_ST7789 || DISPLAY_USE_ST7789_240X320
+            default n
+            help
+                直接设置面板 Y 镜像位，ST7789 240x240 的偏移会自动适配。
+
+        config ONE_G_LCD_CUSTOM_SWAP_XY
+            bool "Swap panel X/Y axes (交换面板 XY 轴)"
+            default n
+            help
+                交换面板扫描轴并同步交换逻辑宽高，无需修改 config.h。
+    endif
+
+    choice ONE_G_BACKLIGHT_POLARITY
+        prompt "LCD backlight polarity (背光控制方向)"
+        default ONE_G_BACKLIGHT_OUTPUT_NORMAL
+        help
+            根据屏幕背光电路选择 PWM 输出极性，与上方屏幕型号独立配置。
+            当前硬件默认选择高电平有效；如果调高亮度反而变暗，请切换极性。
+
+        config ONE_G_BACKLIGHT_OUTPUT_NORMAL
+            bool "Active high (高电平有效，默认)"
+            help
+                不反相 PWM 输出，亮度越大，高电平占空比越大。
+
+        config ONE_G_BACKLIGHT_OUTPUT_INVERT
+            bool "Active low (低电平有效，反相输出)"
+            help
+                反相 PWM 输出，亮度越大，低电平占空比越大。
+    endchoice
+
+    config ONE_G_DUAL_MIC_ARRAY
+        bool "Use dual microphone array (requires both microphones)"
+        default n
+        help
+            默认关闭：两路物理麦克风混音，任意接一只或两只都可采音，
+            唤醒和通话按单路混音处理，并保留独立回声参考，不使用 BSS。
+            开启后：保留双路独立采样，唤醒和通话使用双麦 SE/BSS，
+            需要两只麦克风正常连接，不支持自动检测麦克风断线。
+
+    config ONE_G_ANIMATED_FACE
+    bool "Enable animated eye face"
+    default y
+    help
+        启用动态眼睛表情，替代默认的静态emoji图标
+
+    choice ONE_G_EYE_STYLE
+        prompt "Eye rendering style"
+        default ONE_G_EYE_LOGO if BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
+        default ONE_G_EYE_BITMAP
+        depends on ONE_G_ANIMATED_FACE
+        help
+            选择眼睛渲染方式
+
+        config ONE_G_EYE_VECTOR
+            bool "LVGL vector cat-eye (矢量猫眼)"
+            help
+                LVGL 绘制的卡通猫咪风格矢量眼睛，支持单/双眼模式
+
+        config ONE_G_EYE_CAT_GIF
+            bool "Animated cat-eye GIF (GIF 动态猫眼)"
+            depends on BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
+            help
+                播放从矢量猫眼导出的 33 种 160x160 动态 GIF，支持单眼和双眼。
+                切换到此模式或改变单眼设置后，需同时烧录应用和默认 assets 资源分区。
+
+        config ONE_G_EYE_BITMAP
+            bool "Bitmap realistic eye (位图写实眼)"
+            select LV_USE_CANVAS if BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
+            help
+                像素级位图合成写实眼睛（移植自RoPet），使用巩膜/虹膜/眼睑 PNG 资源。
+                支持通过 eye_data_generator.py 工具自定义眼睛外观。
+                单个眼球样式约占 500KB(240x240) 或 228KB(160x160) Flash。
+
+        config ONE_G_EYE_NEZHA
+            bool "Nezha character emotions (哪吒人物表情)"
+            help
+                显示哪吒人物表情素材，支持 happy、sad、angry、thinking 等服务端情绪名。
+                素材会按当前屏幕尺寸等比居中显示。
+
+        config ONE_G_EYE_LOGO
+            bool "ONE-G logo emotions (ONE-G 静态表情包)"
+            help
+                显示基于 ONE-G 标志制作的 21 种 240x240 静态单帧 GIF 表情。
+                支持 happy、sad、angry、thinking 等服务端情绪名，未知情绪回落到 neutral。
+                素材从 assets 分区加载，按当前屏幕尺寸等比居中显示。
+                首次使用需同时烧录应用固件和默认 assets 资源分区。
+    endchoice
+
+    config ONE_G_SINGLE_EYE
+    bool "Single eye mode (双屏并联)"
+    default n
+    depends on ONE_G_ANIMATED_FACE && (ONE_G_EYE_VECTOR || ONE_G_EYE_CAT_GIF)
+    help
+        单眼模式：每块屏幕只显示一只大眼睛，用于两块屏幕并联方案。
+        两块屏幕烧同一个固件，显示内容完全一样。
+        关闭则为默认的单屏双眼模式。
+        矢量猫眼和 GIF 动态猫眼支持此选项，位图眼默认为单眼并联。
+
+endmenu
+
+endmenu

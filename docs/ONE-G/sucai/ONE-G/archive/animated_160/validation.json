@@ -1,0 +1,22 @@
+{
+  "gif_count": 21,
+  "size": [
+    160,
+    160
+  ],
+  "frames_per_gif": 32,
+  "frame_ms": 80,
+  "loop": 0,
+  "decoder": "project gifdec.c; cache enabled and disabled; 3 loops each",
+  "compared_frames": 4032,
+  "pixel_differences": 0,
+  "asan_ubsan": "passed",
+  "assets_bytes": 9295210,
+  "assets_partition_bytes": 9961472,
+  "assets_free_bytes": 666262,
+  "packed_resource_count": 45,
+  "zip_and_preview": "passed",
+  "cpp_syntax": "ONE-G board initialization and MCP branches passed",
+  "full_firmware_build": false,
+  "hardware_tested": false
+}

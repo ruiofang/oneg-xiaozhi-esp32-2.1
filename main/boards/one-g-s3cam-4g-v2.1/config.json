@@ -1,0 +1,88 @@
+{
+    "target": "esp32s3",
+    "builds": [
+        {
+            "name": "one-g-s3cam-4g-v2.1",
+            "sdkconfig_append": [
+                "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y",
+                "CONFIG_ESP_CONSOLE_SECONDARY_NONE=y",
+                "CONFIG_USE_DEVICE_AEC=y",
+                "CONFIG_ONE_G_CAMERA_AUTO_DETECT=y",
+                "CONFIG_CAMERA_GC2145_DVP_RGB565_800X600_20FPS=y",
+                "CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=20",
+                "CONFIG_ESP_PHY_MAX_TX_POWER=20",
+                "CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=n",
+                "CONFIG_ESP_WIFI_ENABLE_SAE_PK=n",
+                "CONFIG_ESP_WIFI_ENABLE_SAE_H2E=n",
+                "CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT=n"
+            ]
+        },
+        {
+            "name": "one-g-s3cam-4g-v2.1-gc9d01",
+            "sdkconfig_append": [
+                "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y",
+                "CONFIG_ESP_CONSOLE_SECONDARY_NONE=y",
+                "CONFIG_USE_DEVICE_AEC=y",
+                "CONFIG_ONE_G_CAMERA_AUTO_DETECT=y",
+                "CONFIG_CAMERA_GC2145_DVP_RGB565_800X600_20FPS=y",
+                "CONFIG_DISPLAY_USE_GC9D01=y",
+                "CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=20",
+                "CONFIG_ESP_PHY_MAX_TX_POWER=20",
+                "CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=n",
+                "CONFIG_ESP_WIFI_ENABLE_SAE_PK=n",
+                "CONFIG_ESP_WIFI_ENABLE_SAE_H2E=n",
+                "CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT=n"
+            ]
+        },
+        {
+            "name": "one-g-s3cam-4g-v2.1-gc9a01",
+            "sdkconfig_append": [
+                "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y",
+                "CONFIG_ESP_CONSOLE_SECONDARY_NONE=y",
+                "CONFIG_USE_DEVICE_AEC=y",
+                "CONFIG_ONE_G_CAMERA_AUTO_DETECT=y",
+                "CONFIG_CAMERA_GC2145_DVP_RGB565_800X600_20FPS=y",
+                "CONFIG_DISPLAY_USE_GC9A01=y",
+                "CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=20",
+                "CONFIG_ESP_PHY_MAX_TX_POWER=20",
+                "CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=n",
+                "CONFIG_ESP_WIFI_ENABLE_SAE_PK=n",
+                "CONFIG_ESP_WIFI_ENABLE_SAE_H2E=n",
+                "CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT=n"
+            ]
+        },
+        {
+            "name": "one-g-s3cam-4g-v2.1-ov2640",
+            "sdkconfig_append": [
+                "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y",
+                "CONFIG_ESP_CONSOLE_SECONDARY_NONE=y",
+                "CONFIG_USE_DEVICE_AEC=y",
+                "CONFIG_ONE_G_CAMERA_AUTO_DETECT=y",
+                "CONFIG_CAMERA_GC2145_DVP_RGB565_800X600_20FPS=y",
+                "CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=20",
+                "CONFIG_ESP_PHY_MAX_TX_POWER=20",
+                "CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=n",
+                "CONFIG_ESP_WIFI_ENABLE_SAE_PK=n",
+                "CONFIG_ESP_WIFI_ENABLE_SAE_H2E=n",
+                "CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT=n"
+            ]
+        },
+        {
+            "name": "one-g-s3cam-4g-v2.1-ov2640-gc9d01",
+            "sdkconfig_append": [
+                "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y",
+                "CONFIG_ESP_CONSOLE_SECONDARY_NONE=y",
+                "CONFIG_USE_DEVICE_AEC=y",
+                "CONFIG_ONE_G_CAMERA_AUTO_DETECT=y",
+                "CONFIG_CAMERA_GC2145_DVP_RGB565_800X600_20FPS=y",
+                "CONFIG_DISPLAY_USE_GC9D01=y",
+                "CONFIG_ESP_PHY_MAX_WIFI_TX_POWER=20",
+                "CONFIG_ESP_PHY_MAX_TX_POWER=20",
+                "CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=n",
+                "CONFIG_ESP_WIFI_ENABLE_SAE_PK=n",
+                "CONFIG_ESP_WIFI_ENABLE_SAE_H2E=n",
+                "CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT=n"
+            ]
+        }
+    ]
+}

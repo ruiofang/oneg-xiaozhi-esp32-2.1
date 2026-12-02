@@ -1,0 +1,448 @@
+menu "Doll PWM servos (玩偶舵机)"
+    depends on ONE_G_UART1_SERVO
+
+    menu "P23 / CH4 / H4"
+
+        config ONE_G_SERVO_CH4_ACTION_AMPLITUDE
+            int "CH4 Action excursion (动作幅度, °)"
+            range 1 90
+            default 30
+
+        config ONE_G_SERVO_CH4_ACTION_HOLD_MS
+            int "CH4 Action dwell (停留时间, ms)"
+            range 150 1500
+            default 400
+
+        config ONE_G_SERVO_CH4_ACTION_COUNT
+            int "CH4 Action repetitions (运动次数)"
+            range 1 10
+            default 3
+            help
+                One repetition is one excursion and return to center.
+                Between repetitions, hold the center for the configured dwell time.
+
+        config ONE_G_SERVO_CH4_RELEASE_AFTER_MOTION
+            bool "CH4 Release after motion (运动后解除使能)"
+            default y
+            help
+                Stop PWM after the final center or angle command has had the
+                configured dwell time to settle. Leave off to keep PWM enabled.
+
+        choice ONE_G_SERVO_CH4_ROLE
+            prompt "CH4 function (舵机功能)"
+            default ONE_G_SERVO_CH4_LEFT_HAND
+
+            config ONE_G_SERVO_CH4_UNUSED
+                bool "Unused (不参与玩偶动作)"
+
+            config ONE_G_SERVO_CH4_LEFT_HAND
+                bool "Left hand (左手)"
+
+            config ONE_G_SERVO_CH4_RIGHT_HAND
+                bool "Right hand (右手)"
+
+            config ONE_G_SERVO_CH4_LEFT_FOOT
+                bool "Left foot (左脚)"
+
+            config ONE_G_SERVO_CH4_RIGHT_FOOT
+                bool "Right foot (右脚)"
+
+            config ONE_G_SERVO_CH4_NECK
+                bool "Neck (脖子)"
+
+            config ONE_G_SERVO_CH4_TAIL
+                bool "Tail (尾巴)"
+
+            config ONE_G_SERVO_CH4_CUSTOM
+                bool "Custom (其他用途)"
+
+        endchoice
+
+        config ONE_G_SERVO_CH4_ROLE_ID
+            int
+            default 1 if ONE_G_SERVO_CH4_LEFT_HAND
+            default 2 if ONE_G_SERVO_CH4_RIGHT_HAND
+            default 3 if ONE_G_SERVO_CH4_LEFT_FOOT
+            default 4 if ONE_G_SERVO_CH4_RIGHT_FOOT
+            default 5 if ONE_G_SERVO_CH4_NECK
+            default 6 if ONE_G_SERVO_CH4_TAIL
+            default 7 if ONE_G_SERVO_CH4_CUSTOM
+            default 0
+
+        config ONE_G_SERVO_CH4_CUSTOM_NAME
+            string "CH4 custom name (自定义用途名称)" if ONE_G_SERVO_CH4_CUSTOM
+            default "aux4"
+            help
+                Name to pass to the MCP doll tool, such as ear or wing.
+                Use a name distinct from the built-in targets.
+
+        config ONE_G_SERVO_CH4_REVERSED
+            bool "CH4 reverse direction (反向)"
+            default n
+
+        config ONE_G_SERVO_CH4_DIRECTION
+            int
+            default -1 if ONE_G_SERVO_CH4_REVERSED
+            default 1
+
+        config ONE_G_SERVO_CH4_MIN_DEG
+            int "CH4 Lower angle limit (最小角度, °)"
+            range -90 0
+            default -90
+
+        config ONE_G_SERVO_CH4_MAX_DEG
+            int "CH4 Upper angle limit (最大角度, °)"
+            range 0 90
+            default 90
+
+        config ONE_G_SERVO_CH4_LOW_US
+            int "CH4 Lower PWM endpoint (最小脉宽, µs)"
+            range 500 1499
+            default 500
+
+        config ONE_G_SERVO_CH4_HIGH_US
+            int "CH4 Upper PWM endpoint (最大脉宽, µs)"
+            range 1501 2500
+            default 2500
+
+        config ONE_G_SERVO_CH4_CENTER_US
+            int "CH4 Center PWM (中位脉宽, µs)"
+            range ONE_G_SERVO_CH4_LOW_US ONE_G_SERVO_CH4_HIGH_US
+            default 1500
+
+    endmenu
+
+    menu "P22 / CH3 / H3"
+
+        config ONE_G_SERVO_CH3_ACTION_AMPLITUDE
+            int "CH3 Action excursion (动作幅度, °)"
+            range 1 90
+            default 30
+
+        config ONE_G_SERVO_CH3_ACTION_HOLD_MS
+            int "CH3 Action dwell (停留时间, ms)"
+            range 150 1500
+            default 400
+
+        config ONE_G_SERVO_CH3_ACTION_COUNT
+            int "CH3 Action repetitions (运动次数)"
+            range 1 10
+            default 3
+            help
+                One repetition is one excursion and return to center.
+                Between repetitions, hold the center for the configured dwell time.
+
+        config ONE_G_SERVO_CH3_RELEASE_AFTER_MOTION
+            bool "CH3 Release after motion (运动后解除使能)"
+            default y
+            help
+                Stop PWM after the final center or angle command has had the
+                configured dwell time to settle. Leave off to keep PWM enabled.
+
+        choice ONE_G_SERVO_CH3_ROLE
+            prompt "CH3 function (舵机功能)"
+            default ONE_G_SERVO_CH3_RIGHT_HAND
+
+            config ONE_G_SERVO_CH3_UNUSED
+                bool "Unused (不参与玩偶动作)"
+
+            config ONE_G_SERVO_CH3_LEFT_HAND
+                bool "Left hand (左手)"
+
+            config ONE_G_SERVO_CH3_RIGHT_HAND
+                bool "Right hand (右手)"
+
+            config ONE_G_SERVO_CH3_LEFT_FOOT
+                bool "Left foot (左脚)"
+
+            config ONE_G_SERVO_CH3_RIGHT_FOOT
+                bool "Right foot (右脚)"
+
+            config ONE_G_SERVO_CH3_NECK
+                bool "Neck (脖子)"
+
+            config ONE_G_SERVO_CH3_TAIL
+                bool "Tail (尾巴)"
+
+            config ONE_G_SERVO_CH3_CUSTOM
+                bool "Custom (其他用途)"
+
+        endchoice
+
+        config ONE_G_SERVO_CH3_ROLE_ID
+            int
+            default 1 if ONE_G_SERVO_CH3_LEFT_HAND
+            default 2 if ONE_G_SERVO_CH3_RIGHT_HAND
+            default 3 if ONE_G_SERVO_CH3_LEFT_FOOT
+            default 4 if ONE_G_SERVO_CH3_RIGHT_FOOT
+            default 5 if ONE_G_SERVO_CH3_NECK
+            default 6 if ONE_G_SERVO_CH3_TAIL
+            default 7 if ONE_G_SERVO_CH3_CUSTOM
+            default 0
+
+        config ONE_G_SERVO_CH3_CUSTOM_NAME
+            string "CH3 custom name (自定义用途名称)" if ONE_G_SERVO_CH3_CUSTOM
+            default "aux3"
+            help
+                Name to pass to the MCP doll tool, such as ear or wing.
+                Use a name distinct from the built-in targets.
+
+        config ONE_G_SERVO_CH3_REVERSED
+            bool "CH3 reverse direction (反向)"
+            default n
+
+        config ONE_G_SERVO_CH3_DIRECTION
+            int
+            default -1 if ONE_G_SERVO_CH3_REVERSED
+            default 1
+
+        config ONE_G_SERVO_CH3_MIN_DEG
+            int "CH3 Lower angle limit (最小角度, °)"
+            range -90 0
+            default -90
+
+        config ONE_G_SERVO_CH3_MAX_DEG
+            int "CH3 Upper angle limit (最大角度, °)"
+            range 0 90
+            default 90
+
+        config ONE_G_SERVO_CH3_LOW_US
+            int "CH3 Lower PWM endpoint (最小脉宽, µs)"
+            range 500 1499
+            default 500
+
+        config ONE_G_SERVO_CH3_HIGH_US
+            int "CH3 Upper PWM endpoint (最大脉宽, µs)"
+            range 1501 2500
+            default 2500
+
+        config ONE_G_SERVO_CH3_CENTER_US
+            int "CH3 Center PWM (中位脉宽, µs)"
+            range ONE_G_SERVO_CH3_LOW_US ONE_G_SERVO_CH3_HIGH_US
+            default 1500
+
+    endmenu
+
+    menu "P21 / CH2 / H1"
+
+        config ONE_G_SERVO_CH2_ACTION_AMPLITUDE
+            int "CH2 Action excursion (动作幅度, °)"
+            range 1 90
+            default 30
+
+        config ONE_G_SERVO_CH2_ACTION_HOLD_MS
+            int "CH2 Action dwell (停留时间, ms)"
+            range 150 1500
+            default 400
+
+        config ONE_G_SERVO_CH2_ACTION_COUNT
+            int "CH2 Action repetitions (运动次数)"
+            range 1 10
+            default 3
+            help
+                One repetition is one excursion and return to center.
+                Between repetitions, hold the center for the configured dwell time.
+
+        config ONE_G_SERVO_CH2_RELEASE_AFTER_MOTION
+            bool "CH2 Release after motion (运动后解除使能)"
+            default y
+            help
+                Stop PWM after the final center or angle command has had the
+                configured dwell time to settle. Leave off to keep PWM enabled.
+
+        choice ONE_G_SERVO_CH2_ROLE
+            prompt "CH2 function (舵机功能)"
+            default ONE_G_SERVO_CH2_LEFT_FOOT
+
+            config ONE_G_SERVO_CH2_UNUSED
+                bool "Unused (不参与玩偶动作)"
+
+            config ONE_G_SERVO_CH2_LEFT_HAND
+                bool "Left hand (左手)"
+
+            config ONE_G_SERVO_CH2_RIGHT_HAND
+                bool "Right hand (右手)"
+
+            config ONE_G_SERVO_CH2_LEFT_FOOT
+                bool "Left foot (左脚)"
+
+            config ONE_G_SERVO_CH2_RIGHT_FOOT
+                bool "Right foot (右脚)"
+
+            config ONE_G_SERVO_CH2_NECK
+                bool "Neck (脖子)"
+
+            config ONE_G_SERVO_CH2_TAIL
+                bool "Tail (尾巴)"
+
+            config ONE_G_SERVO_CH2_CUSTOM
+                bool "Custom (其他用途)"
+
+        endchoice
+
+        config ONE_G_SERVO_CH2_ROLE_ID
+            int
+            default 1 if ONE_G_SERVO_CH2_LEFT_HAND
+            default 2 if ONE_G_SERVO_CH2_RIGHT_HAND
+            default 3 if ONE_G_SERVO_CH2_LEFT_FOOT
+            default 4 if ONE_G_SERVO_CH2_RIGHT_FOOT
+            default 5 if ONE_G_SERVO_CH2_NECK
+            default 6 if ONE_G_SERVO_CH2_TAIL
+            default 7 if ONE_G_SERVO_CH2_CUSTOM
+            default 0
+
+        config ONE_G_SERVO_CH2_CUSTOM_NAME
+            string "CH2 custom name (自定义用途名称)" if ONE_G_SERVO_CH2_CUSTOM
+            default "aux2"
+            help
+                Name to pass to the MCP doll tool, such as ear or wing.
+                Use a name distinct from the built-in targets.
+
+        config ONE_G_SERVO_CH2_REVERSED
+            bool "CH2 reverse direction (反向)"
+            default n
+
+        config ONE_G_SERVO_CH2_DIRECTION
+            int
+            default -1 if ONE_G_SERVO_CH2_REVERSED
+            default 1
+
+        config ONE_G_SERVO_CH2_MIN_DEG
+            int "CH2 Lower angle limit (最小角度, °)"
+            range -90 0
+            default -90
+
+        config ONE_G_SERVO_CH2_MAX_DEG
+            int "CH2 Upper angle limit (最大角度, °)"
+            range 0 90
+            default 90
+
+        config ONE_G_SERVO_CH2_LOW_US
+            int "CH2 Lower PWM endpoint (最小脉宽, µs)"
+            range 500 1499
+            default 500
+
+        config ONE_G_SERVO_CH2_HIGH_US
+            int "CH2 Upper PWM endpoint (最大脉宽, µs)"
+            range 1501 2500
+            default 2500
+
+        config ONE_G_SERVO_CH2_CENTER_US
+            int "CH2 Center PWM (中位脉宽, µs)"
+            range ONE_G_SERVO_CH2_LOW_US ONE_G_SERVO_CH2_HIGH_US
+            default 1500
+
+    endmenu
+
+    menu "P20 / CH1 / H2"
+
+        config ONE_G_SERVO_CH1_ACTION_AMPLITUDE
+            int "CH1 Action excursion (动作幅度, °)"
+            range 1 90
+            default 30
+
+        config ONE_G_SERVO_CH1_ACTION_HOLD_MS
+            int "CH1 Action dwell (停留时间, ms)"
+            range 150 1500
+            default 400
+
+        config ONE_G_SERVO_CH1_ACTION_COUNT
+            int "CH1 Action repetitions (运动次数)"
+            range 1 10
+            default 3
+            help
+                One repetition is one excursion and return to center.
+                Between repetitions, hold the center for the configured dwell time.
+
+        config ONE_G_SERVO_CH1_RELEASE_AFTER_MOTION
+            bool "CH1 Release after motion (运动后解除使能)"
+            default y
+            help
+                Stop PWM after the final center or angle command has had the
+                configured dwell time to settle. Leave off to keep PWM enabled.
+
+        choice ONE_G_SERVO_CH1_ROLE
+            prompt "CH1 function (舵机功能)"
+            default ONE_G_SERVO_CH1_RIGHT_FOOT
+
+            config ONE_G_SERVO_CH1_UNUSED
+                bool "Unused (不参与玩偶动作)"
+
+            config ONE_G_SERVO_CH1_LEFT_HAND
+                bool "Left hand (左手)"
+
+            config ONE_G_SERVO_CH1_RIGHT_HAND
+                bool "Right hand (右手)"
+
+            config ONE_G_SERVO_CH1_LEFT_FOOT
+                bool "Left foot (左脚)"
+
+            config ONE_G_SERVO_CH1_RIGHT_FOOT
+                bool "Right foot (右脚)"
+
+            config ONE_G_SERVO_CH1_NECK
+                bool "Neck (脖子)"
+
+            config ONE_G_SERVO_CH1_TAIL
+                bool "Tail (尾巴)"
+
+            config ONE_G_SERVO_CH1_CUSTOM
+                bool "Custom (其他用途)"
+
+        endchoice
+
+        config ONE_G_SERVO_CH1_ROLE_ID
+            int
+            default 1 if ONE_G_SERVO_CH1_LEFT_HAND
+            default 2 if ONE_G_SERVO_CH1_RIGHT_HAND
+            default 3 if ONE_G_SERVO_CH1_LEFT_FOOT
+            default 4 if ONE_G_SERVO_CH1_RIGHT_FOOT
+            default 5 if ONE_G_SERVO_CH1_NECK
+            default 6 if ONE_G_SERVO_CH1_TAIL
+            default 7 if ONE_G_SERVO_CH1_CUSTOM
+            default 0
+
+        config ONE_G_SERVO_CH1_CUSTOM_NAME
+            string "CH1 custom name (自定义用途名称)" if ONE_G_SERVO_CH1_CUSTOM
+            default "aux1"
+            help
+                Name to pass to the MCP doll tool, such as ear or wing.
+                Use a name distinct from the built-in targets.
+
+        config ONE_G_SERVO_CH1_REVERSED
+            bool "CH1 reverse direction (反向)"
+            default n
+
+        config ONE_G_SERVO_CH1_DIRECTION
+            int
+            default -1 if ONE_G_SERVO_CH1_REVERSED
+            default 1
+
+        config ONE_G_SERVO_CH1_MIN_DEG
+            int "CH1 Lower angle limit (最小角度, °)"
+            range -90 0
+            default -90
+
+        config ONE_G_SERVO_CH1_MAX_DEG
+            int "CH1 Upper angle limit (最大角度, °)"
+            range 0 90
+            default 90
+
+        config ONE_G_SERVO_CH1_LOW_US
+            int "CH1 Lower PWM endpoint (最小脉宽, µs)"
+            range 500 1499
+            default 500
+
+        config ONE_G_SERVO_CH1_HIGH_US
+            int "CH1 Upper PWM endpoint (最大脉宽, µs)"
+            range 1501 2500
+            default 2500
+
+        config ONE_G_SERVO_CH1_CENTER_US
+            int "CH1 Center PWM (中位脉宽, µs)"
+            range ONE_G_SERVO_CH1_LOW_US ONE_G_SERVO_CH1_HIGH_US
+            default 1500
+
+    endmenu
+
+endmenu

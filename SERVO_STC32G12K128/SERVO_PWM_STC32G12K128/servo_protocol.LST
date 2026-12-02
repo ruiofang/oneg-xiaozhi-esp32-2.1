@@ -1,0 +1,280 @@
+C251 COMPILER V5.60.0,  servo_protocol                                                     26/11/26  00:39:38  PAGE 1   
+
+
+C251 COMPILER V5.60.0, COMPILATION OF MODULE servo_protocol
+OBJECT MODULE PLACED IN .\build\servo_protocol.obj
+COMPILER INVOKED BY: C:\Keil_v5\C251\BIN\C251.EXE servo_protocol.c XSMALL BROWSE DEBUG TABS(2) OBJECT(.\build\servo_prot
+                    -ocol.obj) 
+
+stmt  level    source
+
+    1          #include "servo_protocol.h"
+    2          
+    3          typedef const volatile unsigned char *InputPtr;
+    4          
+    5          typedef struct {
+    6              InputPtr cursor;
+    7              InputPtr end;
+    8          } JsonInput;
+    9          
+   10          enum {
+   11              FIELD_ID, FIELD_CMD, FIELD_CH1, FIELD_CH2, FIELD_CH3, FIELD_CH4,
+   12              FIELD_ENABLE, FIELD_UNKNOWN
+   13          };
+   14          
+   15          static void skip_space(JsonInput *input)
+   16          {
+   17   1          unsigned char ch;
+   18   1      
+   19   1          while (input->cursor != input->end) {
+   20   2              ch = *input->cursor;
+   21   2              if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n') {
+   22   3                  break;
+   23   3              }
+   24   2              ++input->cursor;
+   25   2          }
+   26   1      }
+   27          
+   28          static unsigned char take(JsonInput *input, unsigned char token)
+   29          {
+   30   1          skip_space(input);
+   31   1          if (input->cursor == input->end || *input->cursor != token) {
+   32   2              return 0;
+   33   2          }
+   34   1          ++input->cursor;
+   35   1          return 1;
+   36   1      }
+   37          
+   38          static unsigned char take_string(JsonInput *input, JsonInput *string)
+   39          {
+   40   1          unsigned char ch;
+   41   1      
+   42   1          if (!take(input, '"')) {
+   43   2              return 0;
+   44   2          }
+   45   1          string->cursor = input->cursor;
+   46   1          while (input->cursor != input->end) {
+   47   2              ch = *input->cursor++;
+   48   2              if (ch == '"') {
+   49   3                  string->end = input->cursor - 1;
+   50   3                  return 1;
+   51   3              }
+   52   2              if (ch < 0x20u || ch > 0x7Eu || ch == '\\') {
+   53   3                  return 0;
+   54   3              }
+   55   2          }
+   56   1          return 0;
+   57   1      }
+   58          
+C251 COMPILER V5.60.0,  servo_protocol                                                     26/11/26  00:39:38  PAGE 2   
+
+   59          static unsigned char matches(const JsonInput *string, const char *text)
+   60          {
+   61   1          InputPtr cursor = string->cursor;
+   62   1      
+   63   1          while (cursor != string->end) {
+   64   2              if (*text == '\0' || *cursor++ != (unsigned char)*text++) {
+   65   3                  return 0;
+   66   3              }
+   67   2          }
+   68   1          return *text == '\0';
+   69   1      }
+   70          
+   71          static unsigned char field_index(const JsonInput *key)
+   72          {
+   73   1          if (matches(key, "id")) return FIELD_ID;
+   74   1          if (matches(key, "cmd")) return FIELD_CMD;
+   75   1          if (matches(key, "ch1_us")) return FIELD_CH1;
+   76   1          if (matches(key, "ch2_us")) return FIELD_CH2;
+   77   1          if (matches(key, "ch3_us")) return FIELD_CH3;
+   78   1          if (matches(key, "ch4_us")) return FIELD_CH4;
+   79   1          if (matches(key, "enable_mask")) return FIELD_ENABLE;
+   80   1          return FIELD_UNKNOWN;
+   81   1      }
+   82          
+   83          static unsigned char is_digit(unsigned char ch)
+   84          {
+   85   1          return ch >= '0' && ch <= '9';
+   86   1      }
+   87          
+   88          static unsigned char take_uint16(JsonInput *input, unsigned short *value)
+   89          {
+   90   1          unsigned short number = 0;
+   91   1          unsigned char digit;
+   92   1      
+   93   1          skip_space(input);
+   94   1          if (input->cursor == input->end || !is_digit(*input->cursor)) {
+   95   2              return 0;
+   96   2          }
+   97   1          if (*input->cursor == '0') {
+   98   2              ++input->cursor;
+   99   2          } else {
+  100   2              do {
+  101   3                  digit = (unsigned char)(*input->cursor++ - '0');
+  102   3                  if (number > 6553u || (number == 6553u && digit > 5u)) {
+  103   4                      return 0;
+  104   4                  }
+  105   3                  number = (unsigned short)(number * 10u + digit);
+  106   3              } while (input->cursor != input->end && is_digit(*input->cursor));
+  107   2          }
+  108   1          *value = number;
+  109   1          return 1;
+  110   1      }
+  111          
+  112          static const char *parse_request(ServoSettings *settings, InputPtr request,
+  113                                           unsigned char length, unsigned short *id,
+  114                                           unsigned char *has_id, unsigned char *written)
+  115          {
+  116   1          JsonInput input;
+  117   1          JsonInput string;
+  118   1          ServoSettings next;
+  119   1          unsigned short value;
+  120   1          unsigned char field;
+  121   1          unsigned char fields = 0;
+  122   1          unsigned char command = 0;
+  123   1          unsigned char invalid_value = 0;
+  124   1          const unsigned char header_fields = (1u << FIELD_ID) | (1u << FIELD_CMD);
+C251 COMPILER V5.60.0,  servo_protocol                                                     26/11/26  00:39:38  PAGE 3   
+
+  125   1      
+  126   1          if (length > SERVO_REQUEST_MAX) {
+  127   2              return "frame_too_long";
+  128   2          }
+  129   1          input.cursor = request;
+  130   1          input.end = request + length;
+  131   1          next = *settings;
+  132   1      
+  133   1          if (!take(&input, '{')) {
+  134   2              return "invalid_request";
+  135   2          }
+  136   1          do {
+  137   2              if (!take_string(&input, &string) || !take(&input, ':')) {
+  138   3                  return "invalid_request";
+  139   3              }
+  140   2              field = field_index(&string);
+  141   2              if (field == FIELD_UNKNOWN || (fields & (1u << field))) {
+  142   3                  return "invalid_request";
+  143   3              }
+  144   2              fields |= (unsigned char)(1u << field);
+  145   2              if (field == FIELD_CMD) {
+  146   3                  if (!take_string(&input, &string)) {
+  147   4                      return "invalid_request";
+  148   4                  }
+  149   3                  if (matches(&string, "get")) command = 1;
+  150   3                  if (matches(&string, "set")) command = 2;
+  151   3                  continue;
+  152   3              }
+  153   2              if (!take_uint16(&input, &value)) {
+  154   3                  return "invalid_value";
+  155   3              }
+  156   2              if (field == FIELD_ID) {
+  157   3                  *id = value;
+  158   3                  *has_id = 1;
+  159   3              } else if (field == FIELD_ENABLE) {
+  160   3                  if (value > SERVO_ALL_CHANNELS) invalid_value = 1;
+  161   3                  next.enable_mask = (unsigned char)value;
+  162   3              } else {
+  163   3                  if (value < SERVO_MIN_US || value > SERVO_MAX_US) invalid_value = 1;
+  164   3                  next.pulse_us[field - FIELD_CH1] = value;
+  165   3              }
+  166   2          } while (take(&input, ','));
+  167   1      
+  168   1          if (!take(&input, '}')) {
+  169   2              return "invalid_request";
+  170   2          }
+  171   1          skip_space(&input);
+  172   1          if (input.cursor != input.end || (fields & header_fields) != header_fields) {
+  173   2              return "invalid_request";
+  174   2          }
+  175   1          if (command == 1u && fields == header_fields) {
+  176   2              return 0;
+  177   2          }
+  178   1          if (command == 2u && fields != header_fields) {
+  179   2              if (invalid_value) {
+  180   3                  return "invalid_value";
+  181   3              }
+  182   2              *settings = next;
+  183   2              *written = 1;
+  184   2              return 0;
+  185   2          }
+  186   1          return command == 0u ? "unknown_command" : "invalid_request";
+  187   1      }
+  188          
+  189          static char *write_text(char *out, const char *text)
+  190          {
+C251 COMPILER V5.60.0,  servo_protocol                                                     26/11/26  00:39:38  PAGE 4   
+
+  191   1          while (*text != '\0') {
+  192   2              *out++ = *text++;
+  193   2          }
+  194   1          return out;
+  195   1      }
+  196          
+  197          static char *write_uint16(char *out, unsigned short value)
+  198          {
+  199   1          char digits[5];
+  200   1          unsigned char count = 0;
+  201   1      
+  202   1          do {
+  203   2              digits[count++] = (char)('0' + value % 10u);
+  204   2              value /= 10u;
+  205   2          } while (value != 0u);
+  206   1          while (count != 0u) {
+  207   2              *out++ = digits[--count];
+  208   2          }
+  209   1          return out;
+  210   1      }
+  211          
+  212          unsigned char servo_process_request(ServoSettings *settings, InputPtr request,
+  213                                              unsigned char length, char *response,
+  214                                              unsigned char *written)
+  215          {
+  216   1          unsigned short id = 0;
+  217   1          unsigned char has_id = 0;
+  218   1          const char *error;
+  219   1          char *out;
+  220   1      
+  221   1          *written = 0;
+  222   1          error = parse_request(settings, request, length, &id, &has_id, written);
+  223   1          out = write_text(response, "{\"id\":");
+  224   1          out = has_id ? write_uint16(out, id) : write_text(out, "null");
+  225   1          if (error) {
+  226   2              out = write_text(out, ",\"ok\":false,\"error\":\"");
+  227   2              out = write_text(out, error);
+  228   2              out = write_text(out, "\"}\n");
+  229   2          } else {
+  230   2              out = write_uint16(write_text(out, ",\"ok\":true,\"ch1_us\":"), settings->pulse_us[0]);
+  231   2              out = write_uint16(write_text(out, ",\"ch2_us\":"), settings->pulse_us[1]);
+  232   2              out = write_uint16(write_text(out, ",\"ch3_us\":"), settings->pulse_us[2]);
+  233   2              out = write_uint16(write_text(out, ",\"ch4_us\":"), settings->pulse_us[3]);
+  234   2              out = write_uint16(write_text(out, ",\"enable_mask\":"), settings->enable_mask);
+  235   2              out = write_text(out, "}\n");
+  236   2          }
+  237   1          return (unsigned char)(out - response);
+  238   1      }
+
+
+Module Information          Static   Overlayable
+------------------------------------------------
+  code size            =      1532     ------
+  ecode size           =    ------     ------
+  data size            =    ------     ------
+  idata size           =    ------     ------
+  pdata size           =    ------     ------
+  xdata size           =    ------     ------
+  xdata-const size     =    ------     ------
+  edata size           =    ------         76
+  bit size             =    ------     ------
+  ebit size            =    ------     ------
+  bitaddressable size  =    ------     ------
+  ebitaddressable size =    ------     ------
+  far data size        =    ------     ------
+  huge data size       =    ------     ------
+  const size           =    ------     ------
+C251 COMPILER V5.60.0,  servo_protocol                                                     26/11/26  00:39:38  PAGE 5   
+
+  hconst size          =       227     ------
+End of Module Information.
+
+
+C251 COMPILATION COMPLETE.  0 WARNING(S),  0 ERROR(S)

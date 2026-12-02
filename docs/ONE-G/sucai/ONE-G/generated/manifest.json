@@ -1,0 +1,212 @@
+[
+  {
+    "emotion": "neutral",
+    "label": "待机",
+    "file": "one_g_face_neutral.gif",
+    "bytes": 6183,
+    "width": 240,
+    "height": 240,
+    "frames": 1,
+    "animated": false
+  },
+  {
+    "emotion": "happy",
+    "label": "开心",
+    "file": "one_g_face_happy.gif",
+    "bytes": 7243,
+    "width": 240,
+    "height": 240,
+    "frames": 1,
+    "animated": false
+  },
+  {
+    "emotion": "laughing",
+    "label": "大笑",
+    "file": "one_g_face_laughing.gif",
+    "bytes": 6426,
+    "width": 240,
+    "height": 240,
+    "frames": 1,
+    "animated": false
+  },
+  {
+    "emotion": "funny",
+    "label": "搞怪",
+    "file": "one_g_face_funny.gif",
+    "bytes": 6809,
+    "width": 240,
+    "height": 240,
+    "frames": 1,
+    "animated": false
+  },
+  {
+    "emotion": "loving",
+    "label": "喜欢",
+    "file": "one_g_face_loving.gif",
+    "bytes": 7929,
+    "width": 240,
+    "height": 240,
+    "frames": 1,
+    "animated": false
+  },
+  {
+    "emotion": "confident",
+    "label": "自信",
+    "file": "one_g_face_confident.gif",
+    "bytes": 6342,
+    "width": 240,
+    "height": 240,
+    "frames": 1,
+    "animated": false
+  },
+  {
+    "emotion": "delicious",
+    "label": "美味",
+    "file": "one_g_face_delicious.gif",
+    "bytes": 6624,
+    "width": 240,
+    "height": 240,
+    "frames": 1,
+    "animated": false
+  },
+  {
+    "emotion": "kissy",
+    "label": "亲亲",
+    "file": "one_g_face_kissy.gif",
+    "bytes": 6684,
+    "width": 240,
+    "height": 240,
+    "frames": 1,
+    "animated": false
+  },
+  {
+    "emotion": "cool",
+    "label": "酷",
+    "file": "one_g_face_cool.gif",
+    "bytes": 6299,
+    "width": 240,
+    "height": 240,
+    "frames": 1,
+    "animated": false
+  },
+  {
+    "emotion": "sad",
+    "label": "难过",
+    "file": "one_g_face_sad.gif",
+    "bytes": 6236,
+    "width": 240,
+    "height": 240,
+    "frames": 1,
+    "animated": false
+  },
+  {
+    "emotion": "crying",
+    "label": "哭泣",
+    "file": "one_g_face_crying.gif",
+    "bytes": 7259,
+    "width": 240,
+    "height": 240,
+    "frames": 1,
+    "animated": false
+  },
+  {
+    "emotion": "angry",
+    "label": "生气",
+    "file": "one_g_face_angry.gif",
+    "bytes": 7291,
+    "width": 240,
+    "height": 240,
+    "frames": 1,
+    "animated": false
+  },
+  {
+    "emotion": "surprised",
+    "label": "惊讶",
+    "file": "one_g_face_surprised.gif",
+    "bytes": 6341,
+    "width": 240,
+    "height": 240,
+    "frames": 1,
+    "animated": false
+  },
+  {
+    "emotion": "shocked",
+    "label": "震惊",
+    "file": "one_g_face_shocked.gif",
+    "bytes": 7421,
+    "width": 240,
+    "height": 240,
+    "frames": 1,
+    "animated": false
+  },
+  {
+    "emotion": "thinking",
+    "label": "思考",
+    "file": "one_g_face_thinking.gif",
+    "bytes": 6547,
+    "width": 240,
+    "height": 240,
+    "frames": 1,
+    "animated": false
+  },
+  {
+    "emotion": "confused",
+    "label": "疑惑",
+    "file": "one_g_face_confused.gif",
+    "bytes": 7381,
+    "width": 240,
+    "height": 240,
+    "frames": 1,
+    "animated": false
+  },
+  {
+    "emotion": "embarrassed",
+    "label": "害羞",
+    "file": "one_g_face_embarrassed.gif",
+    "bytes": 6442,
+    "width": 240,
+    "height": 240,
+    "frames": 1,
+    "animated": false
+  },
+  {
+    "emotion": "sleepy",
+    "label": "困倦",
+    "file": "one_g_face_sleepy.gif",
+    "bytes": 6438,
+    "width": 240,
+    "height": 240,
+    "frames": 1,
+    "animated": false
+  },
+  {
+    "emotion": "winking",
+    "label": "眨眼",
+    "file": "one_g_face_winking.gif",
+    "bytes": 6166,
+    "width": 240,
+    "height": 240,
+    "frames": 1,
+    "animated": false
+  },
+  {
+    "emotion": "silly",
+    "label": "调皮",
+    "file": "one_g_face_silly.gif",
+    "bytes": 6743,
+    "width": 240,
+    "height": 240,
+    "frames": 1,
+    "animated": false
+  },
+  {
+    "emotion": "relaxed",
+    "label": "放松",
+    "file": "one_g_face_relaxed.gif",
+    "bytes": 6044,
+    "width": 240,
+    "height": 240,
+    "frames": 1,
+    "animated": false
+  }
+]

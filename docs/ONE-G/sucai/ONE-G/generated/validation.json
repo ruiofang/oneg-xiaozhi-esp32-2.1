@@ -1,0 +1,23 @@
+{
+  "gif_count": 21,
+  "size": [
+    240,
+    240
+  ],
+  "frames_per_gif": 1,
+  "loop_extension": false,
+  "all_four_edges": "pure black",
+  "gif_total_bytes": 140848,
+  "decoder": "project gifdec.c, both cache modes, first frame / EOF hold / rewind x3",
+  "decode_iterations": 126,
+  "pixel_differences_vs_pillow": 0,
+  "asan_ubsan": "passed",
+  "assets_bytes": 3648052,
+  "assets_partition_bytes": 9961472,
+  "assets_free_bytes": 6313420,
+  "packed_resources": 45,
+  "cpp_syntax": "active V2.1 display, board initialization and MCP passed",
+  "preview_links_and_zip_payloads": "passed",
+  "full_firmware_build": false,
+  "hardware_tested": false
+}
