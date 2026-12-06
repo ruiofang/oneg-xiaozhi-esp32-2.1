@@ -4,9 +4,20 @@
 
 适用板型为 **ONE-G S3CAM 4G V2.1（ESP32-S3，16 MB Flash）**。使用板子的原生 USB-C 下载口，支持给空白板写入完整固件，也支持给同分区布局的设备更新。
 
+## Windows 10 / 11 x64
+
+双击单文件版 `ONE-G-USB-Batch.exe`。程序启动时会在临时目录展开内置的 Python、Tk、esptool 和完整固件，正常退出时清理该目录。使用 ZIP 版时，先解压整个目录，再双击其中的同名 EXE。Windows 设备列表显示 COM 口，日志保存在 `%LOCALAPPDATA%\ONE-G\BatchFlash\Logs`。连接设备和选择固件的操作参见 [Windows 使用说明](windows_readme.txt)。
+
+在 Linux 打包工位可从工程根目录执行下面的命令。打包需要有 `start.sh` 所需的 Python 环境，以及 Go 1.21+、msitools（提供 `msiextract`）、curl、zip、unzip 和 pip。构建时从 python.org 和 PyPI 下载 Windows 运行时组件。
+
+```sh
+bash scripts/one_g_batch_flash/build_windows.sh build ../DIY_TOOL
+bash scripts/one_g_batch_flash/build_windows_exe.sh ../DIY_TOOL/ONE-G-USB-Batch-windows-x64.zip ../DIY_TOOL/ONE-G-USB-Batch-Windows
+```
+
 ## 使用
 
-1. 在 Linux 桌面解压工具包，打开终端进入解压目录，运行 `bash start.sh`。默认选中包内的 `build/xiaozhi.bin`。在工程内运行 `bash scripts/one_g_batch_flash/start.sh` 会选中工程的 `build/xiaozhi.bin`。
+1. 在 Windows 上按上节启动。在 Linux 桌面解压工具包，打开终端进入解压目录，运行 `bash start.sh`。默认选中包内的 `build/xiaozhi.bin`。在工程内运行 `bash scripts/one_g_batch_flash/start.sh` 会选中工程的 `build/xiaozhi.bin`。
 2. 点 **选择文件** 可直接选发布的 OTA `.bin`。工具读取设备分区表，写入备用 OTA 槽，校验后更新启动槽位，保留原应用、NVS 和资源包。空白板首次烧录请选择完整编译目录，或选择其中的 `xiaozhi.bin` 或 `xiaozhi.elf`。选 ELF 时，工具会核对同目录 BIN 里记录的 ELF SHA-256。完整编译目录有标准的 Bootloader、分区表、初始 OTA 数据及资源文件即可烧录，`flasher_args.json` 可选。开始批次时会复制一份固件，确保整批使用同一套文件。默认并行数为 4，可设 1 至 16。
 3. 插上本型号设备后，列表会显示已连接设备。选中设备并点 **烧录所选**，可直接提交任务。按住 Ctrl 或 Shift 可多选。需要边插边烧时，点 **开始自动烧录**，之后插入的设备自动排队。开启自动烧录时已经连接的设备继续显示，可随时手动选中烧录。
 4. 每台显示独立的 MAC、串口、进度和结果。窄窗口可横向滚动设备表格，选中一台设备可在表格下方滚动查看完整结果。**校验通过** 表示工具收到所有段的 Flash 哈希校验结果，并已发送重启。看到结果后可拔下设备并插下一台。同一批次以 MAC 去重，串口改名或烧录后 USB 重新枚举时仍按同一台处理。

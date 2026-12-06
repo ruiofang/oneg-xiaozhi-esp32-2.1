@@ -4,6 +4,7 @@ import argparse
 import csv
 from dataclasses import dataclass
 from datetime import datetime
+import os
 from pathlib import Path
 from queue import Empty, SimpleQueue
 import subprocess
@@ -105,7 +106,7 @@ class BatchWindow:
         )
         columns = {
             "usb": ("设备 MAC", (widest_hex * 12,), "w"),
-            "port": ("USB 串口", ("/dev/ttyACM123",), "w"),
+            "port": ("USB 串口", ("COM123" if os.name == "nt" else "/dev/ttyACM123",), "w"),
             "stage": (
                 "状态", (
                     QUEUED, PASSED, "连接下载模式", "USB 自动复位", "读取设备分区",
@@ -381,7 +382,10 @@ class BatchWindow:
 
     def open_logs(self):
         try:
-            subprocess.Popen(["xdg-open", str(self.batch_dir)], start_new_session=True)
+            if os.name == "nt":
+                os.startfile(self.batch_dir)
+            else:
+                subprocess.Popen(["xdg-open", str(self.batch_dir)], start_new_session=True)
         except OSError:
             messagebox.showinfo("日志位置", str(self.batch_dir), parent=self.root)
 
@@ -398,9 +402,13 @@ class BatchWindow:
 def main():
     bundled = TOOL_DIR / "build" / "xiaozhi.bin"
     default = bundled if bundled.is_file() else REPO_DIR / "build" / "xiaozhi.bin"
+    logs = Path.home() / ".local/state/one-g-batch-flash"
+    if os.name == "nt":
+        local_app_data = os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
+        logs = Path(local_app_data) / "ONE-G" / "BatchFlash" / "Logs"
     parser = argparse.ArgumentParser(description="ONE-G ESP32-S3 USB 批量烧录")
     parser.add_argument("--firmware", type=Path, default=default, help="独立 OTA .bin、构建 .bin/.elf 或 ESP-IDF 编译目录")
-    parser.add_argument("--logs", type=Path, default=Path.home() / ".local/state/one-g-batch-flash")
+    parser.add_argument("--logs", type=Path, default=logs)
     parser.add_argument("--check", action="store_true", help="仅检查固件文件")
     args = parser.parse_args()
     if args.check:

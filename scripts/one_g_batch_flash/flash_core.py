@@ -459,8 +459,15 @@ def flash_usb(firmware, device, baud):
 
 def run_flash(firmware, device, baud, logfile, report, timeout_s=480):
     """Run one flash job, forwarding progress and keeping the detailed esptool log."""
+    python = Path(sys.executable)
+    creationflags = 0
+    if sys.platform == "win32":
+        # Use the console interpreter for redirected output without opening a console window.
+        if python.name.lower() == "pythonw.exe":
+            python = python.with_name("python.exe")
+        creationflags = subprocess.CREATE_NO_WINDOW
     command = [
-        sys.executable, "-u", str(Path(__file__).resolve()), str(firmware.source),
+        str(python), "-X", "utf8", "-u", str(Path(__file__).resolve()), str(firmware.source),
         device.serial, device.port, str(baud),
     ]
     verified = 0
@@ -473,7 +480,7 @@ def run_flash(firmware, device, baud, logfile, report, timeout_s=480):
         print(f"{device.port} / {device.serial} / {firmware.version} / {firmware.sha256}", file=log)
         with subprocess.Popen(
             command, cwd=firmware.directory, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            encoding="utf-8", errors="replace",
+            encoding="utf-8", errors="replace", creationflags=creationflags,
         ) as process:
             def expire():
                 if process.poll() is None:
