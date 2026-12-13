@@ -34,9 +34,10 @@ releases/ota/
 http://120.27.145.121:8090/xiaozhi/AI_Board_V2.1/CAA/OTA/
 ```
 
-设备端地址由 `CONFIG_ONE_G_OTA_URL` 控制。可直接
-编辑 `sdkconfig`，或在 `menuconfig` 的 `ONE-G S3CAM 4G` 菜单中修改
-`ONE-G firmware OTA URL`。
+默认地址由 `CONFIG_ONE_G_OTA_URL` 控制，可在 `menuconfig` 的 `ONE-G S3CAM 4G`
+菜单中修改 `ONE-G firmware OTA URL`。也可在设备配网页的「固件升级」中填写静态目录，
+例如将末尾的 `CAA/OTA/` 换成 `CAA/4G/`，或直接填写完整的 `latest.json` 地址。
+设备用 `GET` 读取清单。自定义目录经探测没有有效清单时，设备再按原地址尝试动态 OTA。
 
 `latest.json` 包含现有固件直接解析的字段：
 

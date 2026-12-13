@@ -132,6 +132,45 @@ std::unique_ptr<Http> CreateOtaHttp() {
     return board.GetNetwork()->CreateHttp(0);
 }
 
+#if defined(CONFIG_BOARD_TYPE_ONE_G_S3CAM_4G_V2_1) && defined(CONFIG_ONE_G_OTA_URL)
+struct StaticManifestRequest {
+    std::string url;
+    bool required = false;
+};
+
+StaticManifestRequest ResolveStaticManifest(std::string_view url, std::string_view server_url) {
+    if (!url.starts_with("http://") && !url.starts_with("https://")) {
+        return {};
+    }
+
+    const auto end = url.find_first_of("?#");
+    const auto base = url.substr(0, end);
+    const auto host_start = url.find("://") + 3;
+    if (base.size() <= host_start || base[host_start] == '/') {
+        return {};
+    }
+    const auto path_start = base.find('/', host_start);
+    if (path_start != std::string_view::npos && base.substr(path_start).ends_with("/latest.json")) {
+        return {std::string(url), true};
+    }
+    // The official configuration endpoint uses the dynamic OTA protocol.
+    const bool built_in = url == CONFIG_ONE_G_OTA_URL;
+    if (!built_in && url == server_url) {
+        return {};
+    }
+
+    std::string manifest(base);
+    if (!manifest.ends_with('/')) {
+        manifest += '/';
+    }
+    manifest += "latest.json";
+    if (end != std::string_view::npos) {
+        manifest += url.substr(end);
+    }
+    return {std::move(manifest), built_in};
+}
+#endif
+
 }  // namespace
 
 Ota::Ota() : current_version_(esp_app_get_description()->version) {
@@ -175,7 +214,8 @@ std::string Ota::GetServerConfigUrl() {
 
 bool Ota::UsesStaticManifest() {
 #if defined(CONFIG_BOARD_TYPE_ONE_G_S3CAM_4G_V2_1) && defined(CONFIG_ONE_G_OTA_URL)
-    return GetCheckVersionUrl() == CONFIG_ONE_G_OTA_URL;
+    // Defer the startup check only for known static sources.
+    return ResolveStaticManifest(GetCheckVersionUrl(), GetServerConfigUrl()).required;
 #else
     return false;
 #endif
@@ -217,101 +257,82 @@ bool Ota::CheckVersion() {
         return false;
     }
 
-    std::string data;
-    std::string method = "GET";
-#if defined(CONFIG_BOARD_TYPE_ONE_G_S3CAM_4G_V2_1) && defined(CONFIG_ONE_G_OTA_URL)
-    // The ONE-G release server is a static file server and does not accept the
-    // POST request used by the original dynamic OTA service.
-    if (url == CONFIG_ONE_G_OTA_URL) {
-        is_static_manifest_ = true;
-        if (url.back() != '/') {
-            url += '/';
-        }
-        url += "latest.json";
-        ESP_LOGI(TAG, "Checking static OTA manifest: %s", url.c_str());
-    }
-#endif
-    if (!is_static_manifest_) {
-        data = board.GetSystemInfoJson();
-        method = data.empty() ? "GET" : "POST";
-    }
-    // ML307 can report a PDP address before its HTTP service accepts
-    // MHTTPCREATE. Retry that startup window without surfacing an OTA error.
-#ifdef CONFIG_BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
-    const int open_attempts = 1;
-#else
-    const int open_attempts = is_static_manifest_ ? 6 : 1;
-#endif
-    std::unique_ptr<Http> http;
-    for (int attempt = 1; attempt <= open_attempts; ++attempt) {
-        http = SetupHttp();
+    using JsonPtr = std::unique_ptr<cJSON, decltype(&cJSON_Delete)>;
+    auto request_json = [this](const char* method, const std::string& request_url,
+                               std::string request_body) -> JsonPtr {
+        auto http = SetupHttp();
 #ifdef CONFIG_BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
         http->SetTimeout(4000);
 #endif
-        http->SetContent(std::string(data));
-        if (http->Open(method, url)) {
-            break;
+        http->SetContent(std::move(request_body));
+        if (!http->Open(method, request_url)) {
+            ESP_LOGW(TAG, "Failed to open %s OTA connection", method);
+            return {nullptr, cJSON_Delete};
         }
+        if (const int status = http->GetStatusCode(); status != 200) {
+            ESP_LOGW(TAG, "%s OTA request returned HTTP %d", method, status);
+            return {nullptr, cJSON_Delete};
+        }
+        auto data = http->ReadAll();
         http->Close();
-        if (attempt == open_attempts) {
-            ESP_LOGE(TAG, "Failed to open HTTP connection after %d attempt(s)", attempt);
+        JsonPtr root(cJSON_Parse(data.c_str()), cJSON_Delete);
+        if (!cJSON_IsObject(root.get())) {
+            ESP_LOGW(TAG, "Invalid JSON in %s OTA response", method);
+            return {nullptr, cJSON_Delete};
+        }
+        return root;
+    };
+
+    auto read_firmware_release = [this](const cJSON* root) {
+        const cJSON* firmware = cJSON_GetObjectItem(root, "firmware");
+#ifdef CONFIG_BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
+        // ONE-G accepts either a firmware object or a flat manifest.
+        if (!cJSON_IsObject(firmware)) {
+            firmware = root;
+        }
+#endif
+        const char* version = cJSON_GetStringValue(cJSON_GetObjectItem(firmware, "version"));
+        const char* image_url = cJSON_GetStringValue(cJSON_GetObjectItem(firmware, "url"));
+        if (!version || ParseVersion(version).empty() || !image_url ||
+            (!std::string_view(image_url).starts_with("http://") &&
+             !std::string_view(image_url).starts_with("https://"))) {
             return false;
         }
-        ESP_LOGW(TAG, "HTTP service not ready, retrying OTA check (%d/%d)", attempt, open_attempts);
-        vTaskDelay(pdMS_TO_TICKS(2000));
-    }
-
-    auto status_code = http->GetStatusCode();
-    if (status_code != 200) {
-        ESP_LOGE(TAG, "Failed to check version, status code: %d", status_code);
-        return false;
-    }
-
-    data = http->ReadAll();
-    http->Close();
-
-    // Response: { "firmware": { "version": "1.0.0", "url": "http://" } }
-    // Parse the JSON response and check if the version is newer
-    // If it is, set has_new_version_ to true and store the new version and URL
-    
-    cJSON *root = cJSON_Parse(data.c_str());
-    if (root == NULL) {
-        ESP_LOGE(TAG, "Failed to parse JSON response");
-        return false;
-    }
-
-    cJSON *firmware = cJSON_GetObjectItem(root, "firmware");
-#if defined(CONFIG_BOARD_TYPE_ONE_G_S3CAM_4G_V2_1)
-    // Accept the flat manifest used by the ONE-G static release directory:
-    // {"version":"2.0.6","url":"http://.../xiaozhi.bin"}
-    if (!cJSON_IsObject(firmware)) {
-        cJSON *version = cJSON_GetObjectItem(root, "version");
-        cJSON *url = cJSON_GetObjectItem(root, "url");
-        if (cJSON_IsString(version) && cJSON_IsString(url)) {
-            firmware = root;
-            ESP_LOGI(TAG, "Using flat static OTA manifest");
-        }
-    }
-#endif
-    const char* version = cJSON_GetStringValue(cJSON_GetObjectItem(firmware, "version"));
-    const char* image_url = cJSON_GetStringValue(cJSON_GetObjectItem(firmware, "url"));
-    const bool release_available = version && !ParseVersion(version).empty() && image_url &&
-        (std::string_view(image_url).starts_with("http://") || std::string_view(image_url).starts_with("https://"));
-    if (release_available) {
         firmware_version_ = version;
         firmware_url_ = image_url;
         const auto* force = cJSON_GetObjectItem(firmware, "force");
         has_new_version_ = IsNewVersionAvailable(current_version_, firmware_version_) ||
                            (cJSON_IsNumber(force) && force->valueint == 1);
         ESP_LOGI(TAG, "Firmware release: %s, update available: %d", version, has_new_version_);
-    }
-    if (is_static_manifest_) {
-        if (!release_available) {
-            ESP_LOGW(TAG, "OTA manifest has no valid firmware version and URL");
+        return true;
+    };
+
+#if defined(CONFIG_BOARD_TYPE_ONE_G_S3CAM_4G_V2_1) && defined(CONFIG_ONE_G_OTA_URL)
+    const auto manifest = ResolveStaticManifest(url, GetServerConfigUrl());
+    if (!manifest.url.empty()) {
+        const auto path = std::string_view(manifest.url).substr(0, manifest.url.find_first_of("?#"));
+        ESP_LOGI(TAG, "Checking static OTA manifest: %.*s", static_cast<int>(path.size()), path.data());
+        const auto response = request_json("GET", manifest.url, {});
+        if (response && read_firmware_release(response.get())) {
+            is_static_manifest_ = true;
+            return true;
         }
-        cJSON_Delete(root);
-        return release_available;
+        if (manifest.required) {
+            ESP_LOGW(TAG, "OTA manifest has no valid firmware version and URL");
+            return false;
+        }
+        ESP_LOGI(TAG, "Static OTA manifest unavailable, checking dynamic OTA endpoint");
     }
+#endif
+
+    auto request_body = board.GetSystemInfoJson();
+    const char* method = request_body.empty() ? "GET" : "POST";
+    const auto response = request_json(method, url, std::move(request_body));
+    if (!response) {
+        return false;
+    }
+    auto* root = response.get();
+    read_firmware_release(root);
 
     activation_base_url_ = url;
     has_activation_code_ = false;
@@ -410,7 +431,6 @@ bool Ota::CheckVersion() {
     }
 
     has_new_version_ = false;
-    cJSON_Delete(root);
     return true;
 }
 

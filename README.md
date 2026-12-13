@@ -63,8 +63,9 @@ ONE-G-ESP32S3-CAM-4G-V2.1 小智 AI 聊天机器人控制板套件，支持 Wi-F
 中修改 `ONE-G firmware OTA URL`。如果设备曾经在配网页面保存过 `wifi.ota_url`，
 该值优先于 `sdkconfig` 中的编译期地址。V2.1 配网页面的 **固件升级** 标签页直接显示可编辑的固件 OTA 地址。留空并保存即可使用编译默认地址。恢复出厂设置会恢复默认地址和自动更新。
 
-ONE-G 静态目录必须提供 `latest.json` 和 JSON 指向的固件 BIN，设备使用
-`GET <CONFIG_ONE_G_OTA_URL>/latest.json` 检查固件。V2.1 默认自动更新，选择手动更新后可在配网页面上传本地固件。设备仍会向
+静态服务器提供 `latest.json` 和清单指向的固件 BIN。在网页填写静态目录或完整的
+`latest.json` 地址，设备会用 `GET` 获取清单。探测自定义目录时若找不到有效清单，
+设备再按原地址尝试动态 OTA。V2.1 默认自动更新，也可在配网页面选择手动更新并上传本地固件。使用静态清单时设备仍会向
 `CONFIG_OTA_URL` 发送系统信息，保存官方 MQTT 或 WebSocket 配置，因此 ONE-G 的
 `latest.json` 不需要包含语音服务凭据。发布当前编译结果可执行：
 
