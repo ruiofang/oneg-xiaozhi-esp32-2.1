@@ -1,7 +1,5 @@
 #include "sdkconfig.h"
 
-#ifdef CONFIG_ONE_G_UART1_SERVO
-
 #include "one_g_servo_config.h"
 
 #include <cJSON.h>
@@ -387,5 +385,3 @@ void RegisterDollConfigHandlers(httpd_handle_t server) {
 }
 
 }  // namespace one_g_servo
-
-#endif

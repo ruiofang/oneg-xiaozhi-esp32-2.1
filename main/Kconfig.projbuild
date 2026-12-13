@@ -337,8 +337,9 @@ menu "ONE-G S3CAM 4G"
         depends on BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
         default ONE_G_UART1_4G
         help
-            UART1 uses GPIO43 TX and GPIO44 RX. Select the device connected
-            to these pins. The servo option uses Wi-Fi for networking.
+            Set the UART1 device used at first boot and after a factory reset.
+            The hardware settings page can override this choice. UART1 uses
+            GPIO43 TX and GPIO44 RX. The servo option uses Wi-Fi for networking.
 
         config ONE_G_UART1_4G
             bool "ML307 4G modem (4G 模组)"
@@ -441,7 +442,7 @@ menu "ONE-G S3CAM 4G"
         default DISPLAY_USE_GC9D01 if BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
         default DISPLAY_USE_ST7789
         help
-            选择LCD显示屏类型
+            设置首次启动和恢复出厂后的 SPI 屏幕型号。配网页可修改型号和分辨率。
         config DISPLAY_USE_GC9D01
             bool "Use GC9D01 LCD (160x160)"
         config DISPLAY_USE_GC9A01
@@ -545,7 +546,7 @@ menu "ONE-G S3CAM 4G"
             depends on BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
             help
                 播放从矢量猫眼导出的 33 种 160x160 动态 GIF，支持单眼和双眼。
-                切换到此模式或改变单眼设置后，需同时烧录应用和默认 assets 资源分区。
+                首次使用新版 GIF 布局时同时烧录应用和 assets 分区，之后可在配网页切换。
 
         config ONE_G_EYE_BITMAP
             bool "Bitmap realistic eye (位图写实眼)"
@@ -578,7 +579,7 @@ menu "ONE-G S3CAM 4G"
         单眼模式：每块屏幕只显示一只大眼睛，用于两块屏幕并联方案。
         两块屏幕烧同一个固件，显示内容完全一样。
         关闭则为默认的单屏双眼模式。
-        矢量猫眼和 GIF 动态猫眼支持此选项，位图眼默认为单眼并联。
+        矢量猫眼和 GIF 动态猫眼可在配网页覆盖此默认值。位图眼每屏显示一只眼。
 
 endmenu
 

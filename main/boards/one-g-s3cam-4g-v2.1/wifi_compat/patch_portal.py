@@ -24,7 +24,7 @@ def patch(source):
                           "#define WIFI_FAIL_BIT      BIT1\n"
                           "#define WIFI_ASSOCIATED_BIT BIT2")
     source = replace_once(source, "    config.max_uri_handlers = 24;",
-                          "    config.max_uri_handlers = 30;\n    config.stack_size = 8192;\n"
+                          "    config.max_uri_handlers = 34;\n    config.stack_size = 8192;\n"
                           "    config.lru_purge_enable = true;")
     source = replace_once(source, '#include "ssid_manager.h"', '#include "ssid_manager.h"\n#include "provisioning.inc"')
     source = replace_once(source, '_binary_wifi_configuration_html_start', '_binary_one_g_provisioning_html_start')

@@ -17,6 +17,7 @@ class DualNetworkBoard : public Board {
 private:
     // 使用基类指针存储当前活动的板卡
     std::unique_ptr<Board> current_board_;
+    bool allow_modem_;
     NetworkType network_type_ = NetworkType::ML307;  // Default to ML307
 
     // ML307的引脚配置
@@ -39,7 +40,7 @@ private:
 public:
     DualNetworkBoard(gpio_num_t ml307_tx_pin, gpio_num_t ml307_rx_pin,
                      gpio_num_t ml307_dtr_pin = GPIO_NUM_NC, int32_t default_net_type = 1,
-                     bool prefer_wifi_for_provisioning = false);
+                     bool prefer_wifi_for_provisioning = false, bool allow_modem = true);
     virtual ~DualNetworkBoard() = default;
  
     // 切换网络类型

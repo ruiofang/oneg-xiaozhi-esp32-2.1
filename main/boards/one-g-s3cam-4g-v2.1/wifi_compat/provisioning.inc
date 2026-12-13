@@ -7,9 +7,8 @@
 
 #include "../one_g_firmware_portal.h"
 
-#ifdef CONFIG_ONE_G_UART1_SERVO
+#include "../one_g_hardware_config.h"
 #include "../one_g_servo_config.h"
-#endif
 #ifdef CONFIG_USE_CUSTOM_WAKE_WORD
 #include "../one_g_wake_word_config.h"
 #endif
@@ -368,9 +367,10 @@ void RegisterProvisioningHandlers(httpd_handle_t server, WifiConfigurationAp* po
     };
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &restart));
     RegisterOneGFirmwareHandlers(server, IsProvisioningActive);
-#ifdef CONFIG_ONE_G_UART1_SERVO
-    one_g_servo::RegisterDollConfigHandlers(server);
-#endif
+    one_g_hardware::RegisterHandlers(server, IsProvisioningActive);
+    if (!one_g_hardware::ActiveConfig().use_modem) {
+        one_g_servo::RegisterDollConfigHandlers(server);
+    }
 #ifdef CONFIG_USE_CUSTOM_WAKE_WORD
     one_g_wake::RegisterWakeWordConfigHandlers(server);
 #endif

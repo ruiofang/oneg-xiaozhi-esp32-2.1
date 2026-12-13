@@ -1,7 +1,5 @@
 #include "sdkconfig.h"
 
-#ifdef CONFIG_ONE_G_UART1_SERVO
-
 #include "one_g_servo.h"
 #include "one_g_servo_config.h"
 
@@ -680,5 +678,3 @@ void RegisterOneGServoMcpTools() {
             return MoveDoll(properties["target"].value<std::string>(), properties["amplitude_deg"].value<int>());
         });
 }
-
-#endif

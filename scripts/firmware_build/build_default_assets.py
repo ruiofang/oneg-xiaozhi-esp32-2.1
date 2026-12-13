@@ -242,7 +242,7 @@ def process_emoji_collection(emoji_collection_dir, assets_dir):
     return emoji_list
 
 
-def process_extra_files(extra_files_dir, assets_dir):
+def process_extra_files(extra_files_dir, assets_dir, prefix=""):
     """Process default_assets_extra_files parameter"""
     if not extra_files_dir:
         return []
@@ -262,9 +262,10 @@ def process_extra_files(extra_files_dir, assets_dir):
                 
             # Copy file
             src_file = os.path.join(root, file)
-            dst_file = os.path.join(assets_dir, file)
+            asset_name = prefix + file
+            dst_file = os.path.join(assets_dir, asset_name)
             if copy_file(src_file, dst_file):
-                extra_files_list.append(file)
+                extra_files_list.append(asset_name)
     
     if extra_files_list:
         print(f"Processed {len(extra_files_list)} extra files from: {extra_files_dir}")
@@ -698,7 +699,8 @@ def get_emoji_collection_path(default_emoji_collection, xiaozhi_fonts_path):
         return None
 
 
-def build_assets_integrated(wakenet_model_paths, multinet_model_paths, text_font_path, emoji_collection_path, extra_files_path, output_path, multinet_model_info=None):
+def build_assets_integrated(wakenet_model_paths, multinet_model_paths, text_font_path, emoji_collection_path, extra_files_path, output_path, multinet_model_info=None,
+                            alternate_eye_files=None, eye_default_layout=None):
     """
     Build assets using integrated functions (no external dependencies)
     """
@@ -719,7 +721,15 @@ def build_assets_integrated(wakenet_model_paths, multinet_model_paths, text_font
         srmodels = process_sr_models(wakenet_model_paths, multinet_model_paths, temp_build_dir, assets_dir) if (wakenet_model_paths or multinet_model_paths) else None
         text_font = process_text_font(text_font_path, assets_dir) if text_font_path else None
         emoji_collection = process_emoji_collection(emoji_collection_path, assets_dir) if emoji_collection_path else None
-        extra_files = process_extra_files(extra_files_path, assets_dir) if extra_files_path else None
+        extra_files = process_extra_files(extra_files_path, assets_dir)
+        if alternate_eye_files:
+            alternate = process_extra_files(alternate_eye_files, assets_dir, prefix="alt_")
+            if "alt_cat_eye_neutral.gif" not in alternate or "cat_eye_neutral.gif" not in extra_files:
+                raise ValueError("Both cat-eye collections must include a neutral GIF")
+            extra_files.extend(alternate)
+            with open(os.path.join(assets_dir, "cat_eye_layout.txt"), "w", encoding="ascii") as marker:
+                marker.write(eye_default_layout)
+            extra_files.append("cat_eye_layout.txt")
         
         # Generate index.json
         generate_index_json(assets_dir, srmodels, text_font, emoji_collection, extra_files, multinet_model_info)
@@ -768,6 +778,8 @@ def main():
     parser.add_argument('--esp_sr_model_path', help='Path to ESP-SR model directory')
     parser.add_argument('--xiaozhi_fonts_path', help='Path to xiaozhi-fonts component directory')
     parser.add_argument('--extra_files', help='Path to extra files directory to be included in assets')
+    parser.add_argument('--alternate_eye_files', help='Path to alternate cat-eye layout GIFs')
+    parser.add_argument('--eye_default_layout', choices=('0', '1'), help='0 = one screen, 1 = two screens')
     
     args = parser.parse_args()
     
@@ -831,6 +843,8 @@ def main():
     emoji_collection_path = get_emoji_collection_path(args.emoji_collection, args.xiaozhi_fonts_path)
     
     # Get extra files path if provided
+    if args.alternate_eye_files and args.eye_default_layout is None:
+        parser.error("--alternate_eye_files requires --eye_default_layout")
     extra_files_path = args.extra_files
     
     # Read custom wake word configuration
@@ -870,7 +884,8 @@ def main():
     
     # Build the assets
     success = build_assets_integrated(wakenet_model_paths, multinet_model_paths, text_font_path, emoji_collection_path, 
-                                     extra_files_path, args.output, multinet_model_info)
+                                     extra_files_path, args.output, multinet_model_info,
+                                     args.alternate_eye_files, args.eye_default_layout)
     
     if not success:
         sys.exit(1)

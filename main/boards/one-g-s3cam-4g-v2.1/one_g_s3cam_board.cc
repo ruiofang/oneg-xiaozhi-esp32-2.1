@@ -3,11 +3,11 @@
 #ifdef CONFIG_USE_CUSTOM_WAKE_WORD
 #include "one_g_wake_word_config.h"
 #endif
-#ifdef CONFIG_ONE_G_UART1_SERVO
 #include "one_g_servo.h"
-#else
+#include "one_g_servo_config.h"
 #include "dual_network_board.h"
-#endif
+#include "one_g_hardware_config.h"
+#include "one_g_lcd_config.h"
 #include "codecs/box_audio_codec.h"
 #include "one_g_lcd_display.h"
 #include "application.h"
@@ -26,11 +26,8 @@
 
 #include <esp_log.h>
 #include <esp_lcd_panel_vendor.h>
-#if defined(CONFIG_DISPLAY_USE_GC9D01)
 #include "esp_lcd_gc9d01n.h"
-#elif defined(CONFIG_DISPLAY_USE_GC9A01)
 #include <esp_lcd_gc9a01.h>
-#endif
 #include <driver/i2c_master.h>
 #include <driver/spi_common.h>
 #include <ssid_manager.h>
@@ -202,19 +199,15 @@ public:
     }
 };
 
-#ifdef CONFIG_ONE_G_UART1_SERVO
-using OneGNetworkBoard = WifiBoard;
-#else
-using OneGNetworkBoard = DualNetworkBoard;
-#endif
-
-class OneGS3CamBoard : public OneGNetworkBoard
+class OneGS3CamBoard : public DualNetworkBoard
 {
 private:
     i2c_master_bus_handle_t i2c_bus_;
     Pmic* pmic_ = nullptr;
     Button boot_button_;
     Button volume_up_button_;
+    const one_g_hardware::Config& hardware_ = one_g_hardware::ActiveConfig();
+    const one_g_hardware::LcdProfile lcd_ = one_g_hardware::ProfileFor(hardware_.panel);
     OneGLcdDisplay* display_;
     enum class BootAction { None, WifiConfig, FactoryReset };
     esp_timer_handle_t boot_hold_timer_ = nullptr;
@@ -297,7 +290,7 @@ private:
         buscfg.sclk_io_num = DISPLAY_CLK_PIN;
         buscfg.quadwp_io_num = GPIO_NUM_NC;
         buscfg.quadhd_io_num = GPIO_NUM_NC;
-        buscfg.max_transfer_sz = DISPLAY_WIDTH * DISPLAY_HEIGHT * sizeof(uint16_t);
+        buscfg.max_transfer_sz = lcd_.width * lcd_.height * sizeof(uint16_t);
         ESP_ERROR_CHECK(spi_bus_initialize(SPI3_HOST, &buscfg, SPI_DMA_CH_AUTO));
     }
     void UpdateBootHoldPrompt() {
@@ -321,15 +314,15 @@ private:
         if (factory_reset) {
             ESP_LOGW(TAG, "BOOT released: restoring factory settings");
             display_->SetBootPrompt("正在恢复\n出厂设置");
-#ifdef CONFIG_ONE_G_UART1_SERVO
-            if (!RestoreOneGServoDefaults()) {
-                display_->SetBootPrompt("舵机配置\n重置失败");
+            const bool servo_reset = hardware_.use_modem
+                ? one_g_servo::ResetDollConfig() == ESP_OK : RestoreOneGServoDefaults();
+            if (!servo_reset || one_g_hardware::ResetConfig() != ESP_OK) {
+                display_->SetBootPrompt("配置重置失败");
                 vTaskDelay(pdMS_TO_TICKS(1800));
                 display_->SetBootPrompt(nullptr);
                 boot_reboot_pending_ = false;
                 return;
             }
-#endif
 #ifdef CONFIG_USE_CUSTOM_WAKE_WORD
             const auto wake_reset = one_g_wake::ClearOverride(true);
             if (wake_reset != ESP_OK) {
@@ -337,15 +330,12 @@ private:
             }
 #endif
             SsidManager::GetInstance().Clear();
-#ifndef CONFIG_ONE_G_UART1_SERVO
-            Settings("network", true).SetInt("type", 1);
-#endif
         } else {
             ESP_LOGI(TAG, "BOOT released: entering Wi-Fi configuration");
             display_->SetBootPrompt("正在进入\n配网模式");
-#ifdef CONFIG_ONE_G_UART1_SERVO
-            CenterActiveOneGDollMotion();
-#endif
+            if (!hardware_.use_modem) {
+                CenterActiveOneGDollMotion();
+            }
         }
         {
             Settings wifi("wifi", true);
@@ -402,11 +392,12 @@ private:
             }
             auto& app = Application::GetInstance();
             if (app.GetDeviceState() == kDeviceStateStarting) {
-#ifdef CONFIG_ONE_G_UART1_SERVO
-                ResetWifiConfiguration();
-#else
-                SwitchNetworkType();
-#endif
+                if (hardware_.use_modem) {
+                    SwitchNetworkType();
+                } else {
+                    boot_reboot_pending_ = true;
+                    app.Schedule([this]() { RunBootAction(BootAction::WifiConfig); });
+                }
                 return;
             }
             power_save_timer_->WakeUp();
@@ -458,8 +449,8 @@ private:
         esp_lcd_panel_io_spi_config_t io_config = {};
         io_config.cs_gpio_num = DISPLAY_CS_PIN;
         io_config.dc_gpio_num = DISPLAY_DC_PIN;
-        io_config.spi_mode = DISPLAY_SPI_MODE;
-        io_config.pclk_hz = DISPLAY_PCLK_HZ;
+        io_config.spi_mode = 0;
+        io_config.pclk_hz = lcd_.clock_hz;
         io_config.trans_queue_depth = 10;
         io_config.lcd_cmd_bits = 8;
         io_config.lcd_param_bits = 8;
@@ -468,57 +459,53 @@ private:
         ESP_LOGD(TAG, "Install LCD driver");
         esp_lcd_panel_dev_config_t panel_config = {};
         panel_config.reset_gpio_num = DISPLAY_RST_PIN;
-        panel_config.rgb_ele_order = DISPLAY_RGB_ORDER;
+        panel_config.rgb_ele_order = lcd_.bgr ? LCD_RGB_ELEMENT_ORDER_BGR : LCD_RGB_ELEMENT_ORDER_RGB;
         panel_config.bits_per_pixel = 16;
 
-#if defined(CONFIG_DISPLAY_USE_GC9D01)
-        ESP_LOGI(TAG, "使用 GC9D01 160x160 显示屏");
-        ESP_ERROR_CHECK(esp_lcd_new_panel_gc9d01n(panel_io, &panel_config, &panel));
-#elif defined(CONFIG_DISPLAY_USE_GC9A01)
-        ESP_LOGI(TAG, "使用 GC9A01 240x240 显示屏");
-        ESP_ERROR_CHECK(esp_lcd_new_panel_gc9a01(panel_io, &panel_config, &panel));
-#elif defined(CONFIG_DISPLAY_USE_ST7789_240X320)
-        ESP_LOGI(TAG, "使用 ST7789 240x320 显示屏");
-        ESP_ERROR_CHECK(esp_lcd_new_panel_st7789(panel_io, &panel_config, &panel));
-#else
-        ESP_LOGI(TAG, "使用 ST7789 240x240 显示屏");
-        ESP_ERROR_CHECK(esp_lcd_new_panel_st7789(panel_io, &panel_config, &panel));
-#endif
+        ESP_LOGI(TAG, "LCD panel %u, %dx%d, dual_screen=%d", static_cast<unsigned>(hardware_.panel),
+                 lcd_.width, lcd_.height, hardware_.dual_screen);
+        switch (hardware_.panel) {
+            case one_g_hardware::Panel::Gc9d01:
+                ESP_ERROR_CHECK(esp_lcd_new_panel_gc9d01n(panel_io, &panel_config, &panel));
+                break;
+            case one_g_hardware::Panel::Gc9a01:
+                ESP_ERROR_CHECK(esp_lcd_new_panel_gc9a01(panel_io, &panel_config, &panel));
+                break;
+            default:
+                ESP_ERROR_CHECK(esp_lcd_new_panel_st7789(panel_io, &panel_config, &panel));
+                break;
+        }
 
         esp_lcd_panel_reset(panel);
         esp_lcd_panel_init(panel);
-        esp_lcd_panel_invert_color(panel, DISPLAY_INVERT_COLOR);
-        esp_lcd_panel_swap_xy(panel, DISPLAY_SWAP_XY);
-        esp_lcd_panel_mirror(panel, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y);
+        esp_lcd_panel_invert_color(panel, lcd_.invert_colors);
+        esp_lcd_panel_swap_xy(panel, lcd_.swap_xy);
+        esp_lcd_panel_mirror(panel, lcd_.mirror_x, lcd_.mirror_y);
 
 #ifdef CONFIG_ONE_G_ANIMATED_FACE
 #ifdef CONFIG_ONE_G_EYE_BITMAP
         display_ = new OneGBitmapEyeDisplay(panel_io, panel,
-                                    DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_OFFSET_X, DISPLAY_OFFSET_Y, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY);
+                                    lcd_.width, lcd_.height, lcd_.offset_x, lcd_.offset_y, lcd_.mirror_x, lcd_.mirror_y, lcd_.swap_xy);
 #elif defined(CONFIG_ONE_G_EYE_NEZHA)
         display_ = new OneGNezhaDisplay(panel_io, panel,
-                                    DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_OFFSET_X, DISPLAY_OFFSET_Y, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY);
+                                    lcd_.width, lcd_.height, lcd_.offset_x, lcd_.offset_y, lcd_.mirror_x, lcd_.mirror_y, lcd_.swap_xy);
 #elif defined(CONFIG_ONE_G_EYE_LOGO)
         display_ = new OneGLogoDisplay(panel_io, panel,
-                                    DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_OFFSET_X, DISPLAY_OFFSET_Y, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY);
+                                    lcd_.width, lcd_.height, lcd_.offset_x, lcd_.offset_y, lcd_.mirror_x, lcd_.mirror_y, lcd_.swap_xy);
 #elif defined(CONFIG_ONE_G_EYE_CAT_GIF)
         display_ = new OneGMaterialEyeDisplay(panel_io, panel,
-                                    DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_OFFSET_X, DISPLAY_OFFSET_Y, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY,
-                                    "cat_eye_", 160);
+                                    lcd_.width, lcd_.height, lcd_.offset_x, lcd_.offset_y, lcd_.mirror_x, lcd_.mirror_y, lcd_.swap_xy,
+                                    one_g_hardware::CatEyeAssetPrefix(hardware_.dual_screen), 160);
 #else
         display_ = new OneGEyeDisplay(panel_io, panel,
-                                    DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_OFFSET_X, DISPLAY_OFFSET_Y, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY,
-#ifdef CONFIG_ONE_G_SINGLE_EYE
-                                    true   // 单眼模式
-#else
-                                    false  // 双眼模式
-#endif
-                                    );
+                                    lcd_.width, lcd_.height, lcd_.offset_x, lcd_.offset_y, lcd_.mirror_x, lcd_.mirror_y, lcd_.swap_xy,
+                                    hardware_.dual_screen);
 #endif
 #else
         display_ = new OneGLcdDisplay(panel_io, panel,
-                                    DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_OFFSET_X, DISPLAY_OFFSET_Y, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY);
+                                    lcd_.width, lcd_.height, lcd_.offset_x, lcd_.offset_y, lcd_.mirror_x, lcd_.mirror_y, lcd_.swap_xy);
 #endif
+        display_->SetRoundPanel(lcd_.round);
     }
 
     void InitializeCamera() {
@@ -563,9 +550,8 @@ private:
 public:
     // 构造函数
     OneGS3CamBoard() :
-#ifndef CONFIG_ONE_G_UART1_SERVO
-                           OneGNetworkBoard(ONE_G_UART1_TX_PIN, ONE_G_UART1_RX_PIN, GPIO_NUM_NC, 1, true),
-#endif
+                           DualNetworkBoard(ONE_G_UART1_TX_PIN, ONE_G_UART1_RX_PIN, GPIO_NUM_NC,
+                                            1, true, one_g_hardware::ActiveConfig().use_modem),
                            boot_button_(BOOT_BUTTON_GPIO, false, kBootLongPressMs),
                            volume_up_button_(VOLUME_UP_BUTTON_GPIO) {
         InitializeI2c();
@@ -576,9 +562,9 @@ public:
         InitializeButtons();
         InitializeCamera();
         RegisterOneGS3CamMcpTools(*this);
-#ifdef CONFIG_ONE_G_UART1_SERVO
-        RegisterOneGServoMcpTools();
-#endif
+        if (!hardware_.use_modem) {
+            RegisterOneGServoMcpTools();
+        }
         GetBacklight()->RestoreBrightness();
 
         // 新增：初始化AXP173 IRQ GPIO
@@ -673,7 +659,7 @@ public:
         if (!enabled) {
             power_save_timer_->WakeUp();
         }
-        OneGNetworkBoard::SetPowerSaveMode(enabled);
+        DualNetworkBoard::SetPowerSaveMode(enabled);
         //ESP_LOGI(TAG, "WakeUp WifiBoard: enabled=%d", enabled);
     }
 

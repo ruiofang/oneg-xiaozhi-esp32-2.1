@@ -5,16 +5,16 @@
 
 LV_FONT_DECLARE(one_g_boot_prompt_font);
 
-int OneGLcdDisplay::PhotoPreviewScale(int image_width, int image_height, int screen_width, int screen_height) {
+int OneGLcdDisplay::PhotoPreviewScale(int image_width, int image_height, int screen_width, int screen_height) const {
     constexpr int original_scale = LV_SCALE_NONE;
     int scale = std::min({original_scale, screen_width * original_scale / image_width,
                          screen_height * original_scale / image_height});
-#if defined(CONFIG_DISPLAY_USE_GC9D01) || defined(CONFIG_DISPLAY_USE_GC9A01)
-    // Fit all four corners inside the visible circle.
-    const double diagonal = std::hypot(image_width, image_height);
-    const int diameter = std::min(screen_width, screen_height);
-    scale = std::min(scale, static_cast<int>(diameter * original_scale / diagonal));
-#endif
+    if (round_panel_) {
+        // Fit all four corners inside the visible circle.
+        const double diagonal = std::hypot(image_width, image_height);
+        const int diameter = std::min(screen_width, screen_height);
+        scale = std::min(scale, static_cast<int>(diameter * original_scale / diagonal));
+    }
     return std::max(1, scale);
 }
 

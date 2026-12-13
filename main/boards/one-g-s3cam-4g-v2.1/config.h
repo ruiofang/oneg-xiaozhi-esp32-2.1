@@ -42,9 +42,6 @@
 #define DISPLAY_BACKLIGHT_OUTPUT_INVERT false
 #endif
 
-// 屏幕型号与方向由 menuconfig 选择，两种 ONE-G 板型共用映射。
-#include "one_g_lcd_config.h"
-
 #define AXP173_I2C_ADDR 0x34
 #define AXP173_IRQ_GPIO GPIO_NUM_46
 

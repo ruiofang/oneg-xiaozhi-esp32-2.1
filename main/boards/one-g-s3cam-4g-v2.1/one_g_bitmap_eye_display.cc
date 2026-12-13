@@ -53,6 +53,14 @@ static bool noop_color_trans_done(esp_lcd_panel_io_handle_t panel_io,
     return false;
 }
 
+static size_t EyelidIndex(int x, int y) {
+#ifdef EYE_ROW_MASKS
+    return y;
+#else
+    return y * SCREEN_WIDTH + x;
+#endif
+}
+
 static uint16_t BlendRgb565(uint16_t bg, uint16_t fg, uint8_t alpha) {
     uint32_t bg_r = (bg >> 11) & 0x1F;
     uint32_t bg_g = (bg >> 5) & 0x3F;
@@ -293,45 +301,50 @@ void OneGBitmapEyeDisplay::DrawEye(
     uint32_t iScale, uint32_t scleraX, uint32_t scleraY,
     uint32_t uT, uint32_t lT)
 {
-    uint8_t screenX;
     uint16_t p;       // 当前像素颜色 (RGB565)
+#ifndef EYE_DIRECT_TEXTURE
     uint16_t scleraPixel;
     uint16_t irisPixel;
     uint16_t polarValue;
     uint32_t rawRadius;
     uint32_t d;       // 虹膜半径缩放后的值
     uint32_t irisFeather;
-    int16_t irisX, irisY;  // 当前像素在虹膜坐标系中的位置
-
-    uint32_t scleraXsave = scleraX;
     irisFeather = EYE_IRIS_FEATHER;
     if (irisFeather >= IRIS_MAP_HEIGHT) irisFeather = IRIS_MAP_HEIGHT > 0 ? (IRIS_MAP_HEIGHT - 1) : 0;
-    // 虹膜在巩膜中居中, 计算偏移
-    irisY = scleraY - (SCLERA_HEIGHT - IRIS_HEIGHT) / 2;
+#endif
 
     if (!line_buf_[0] || !line_buf_[1]) return;
 
+    const int side = std::min(width_, height_);
+    const int x = panel_offset_x_ + (width_ - side) / 2;
+    const int y = panel_offset_y_ + (height_ - side) / 2;
+    // 当前支持的面板短边最大为 240 像素。
+    uint8_t source_x[240];
+    for (int column = 0; column < side; ++column) {
+        source_x[column] = column * SCREEN_WIDTH / side;
+    }
     uint8_t bufIdx = 0;  // DMA 双缓冲切换索引
 
     // 逐批处理 (每批 EYE_LINES_PER_BATCH=10 行, 减少 DMA 调用次数)
-    for (uint16_t screenY = 0; screenY < SCREEN_HEIGHT; screenY += EYE_LINES_PER_BATCH) {
+    for (int screenY = 0; screenY < side; screenY += EYE_LINES_PER_BATCH) {
         uint16_t* currentBuf = line_buf_[bufIdx];
         bufIdx ^= 1;  // 切换到另一个缓冲区
 
-        uint8_t linesToProcess = ((SCREEN_HEIGHT - screenY) < EYE_LINES_PER_BATCH)
-                                 ? (SCREEN_HEIGHT - screenY) : EYE_LINES_PER_BATCH;
+        const int linesToProcess = std::min(EYE_LINES_PER_BATCH, side - screenY);
 
-        // 逐行像素合成
-        for (uint8_t line = 0; line < linesToProcess; line++, scleraY++, irisY++) {
-            scleraX = scleraXsave;
-            irisX = scleraX - (SCLERA_WIDTH - IRIS_WIDTH) / 2;
-
-            // 逐像素判断: 眼皮 > 虹膜 > 巩膜
-            for (screenX = 0; screenX < SCREEN_WIDTH; screenX++, scleraX++, irisX++) {
-                // screenIdx: 眼睑遮罩数组索引 (240x240)
-                uint32_t screenIdx = (screenY + line) * SCREEN_WIDTH + screenX;
-                // pixelIdx: 当前批次缓冲区索引
-                uint32_t pixelIdx = line * SCREEN_WIDTH + screenX;
+        for (int line = 0; line < linesToProcess; ++line) {
+            const int source_y = (screenY + line) * SCREEN_HEIGHT / side;
+            const int texture_y = scleraY + source_y;
+#ifndef EYE_DIRECT_TEXTURE
+            const int irisY = texture_y - (SCLERA_HEIGHT - IRIS_HEIGHT) / 2;
+#endif
+            for (int column = 0; column < side; ++column) {
+                const int texture_x = scleraX + source_x[column];
+                const size_t screenIdx = EyelidIndex(source_x[column], source_y);
+                const int pixelIdx = line * side + column;
+#ifndef EYE_DIRECT_TEXTURE
+                const int irisX = texture_x - (SCLERA_WIDTH - IRIS_WIDTH) / 2;
+#endif
 
                 // 第1层: 眼皮遮罩判断
                 // lower_data_[]: 下眼皮灰度遮罩, 值小=眼皮边缘区域
@@ -343,17 +356,17 @@ void OneGBitmapEyeDisplay::DrawEye(
 #ifdef EYE_DIRECT_TEXTURE
                 } else {
                     // 原始二维纹理已包含瞳孔与虹膜，避免重复叠加和极坐标量化。
-                    p = sclera_data_[scleraY * SCLERA_WIDTH + scleraX];
+                    p = sclera_data_[texture_y * SCLERA_WIDTH + texture_x];
 #else
 
                 // 第2层: 不在虹膜区域内 → 直接显示巩膜
                 } else if ((irisY < 0) || (irisY >= IRIS_HEIGHT) ||
                            (irisX < 0) || (irisX >= IRIS_WIDTH)) {
-                    p = sclera_data_[scleraY * SCLERA_WIDTH + scleraX];
+                    p = sclera_data_[texture_y * SCLERA_WIDTH + texture_x];
 
                 // 第3层: 在虹膜区域内 → 按比例采样整圈虹膜纹理
                 } else {
-                    scleraPixel = sclera_data_[scleraY * SCLERA_WIDTH + scleraX];
+                    scleraPixel = sclera_data_[texture_y * SCLERA_WIDTH + texture_x];
                     polarValue = polar_data_[irisY * IRIS_WIDTH + irisX];
                     rawRadius = polarValue & 0x7F;
                     d = (iScale * rawRadius) / 240;
@@ -381,10 +394,7 @@ void OneGBitmapEyeDisplay::DrawEye(
         }
 
         // 将当前批次写入 LCD (位图眼睛独占SPI, 无需加锁)
-        esp_lcd_panel_draw_bitmap(panel_, panel_offset_x_, panel_offset_y_ + screenY,
-                                  panel_offset_x_ + SCREEN_WIDTH,
-                                  panel_offset_y_ + screenY + linesToProcess,
-                                  currentBuf);
+        esp_lcd_panel_draw_bitmap(panel_, x, y + screenY, x + side, y + screenY + linesToProcess, currentBuf);
         // 每 4 批次让出 CPU 一次, 给 Core 0 上的网络/系统任务运行机会
         if ((screenY & 0x28) == 0) taskYIELD();
     }
@@ -493,12 +503,12 @@ void OneGBitmapEyeDisplay::Frame(uint16_t iScale) {
         // 根据眼球位置采样 upper_data_ 确定上眼皮自然下垂程度
         int16_t sampleX = SCLERA_WIDTH / 2 - (eyeX / 3);
         int16_t sampleY = SCLERA_HEIGHT / 2 - (eyeY + IRIS_HEIGHT / 6);
-        if (sampleY < 0) {
+        if (sampleY < 0 || sampleY >= SCREEN_HEIGHT || sampleX < 0 || sampleX >= SCREEN_WIDTH) {
             n = 0;  // 眼球看很下方时, 上眼皮不额外下垂
         } else {
             // 采样左右两侧取平均, 让上眼皮对称
-            n = upper_data_[sampleY * SCREEN_WIDTH + sampleX] +
-                upper_data_[sampleY * SCREEN_WIDTH + (SCREEN_WIDTH - 1 - sampleX)] / 2;
+            n = upper_data_[EyelidIndex(sampleX, sampleY)] +
+                upper_data_[EyelidIndex(SCREEN_WIDTH - 1 - sampleX, sampleY)] / 2;
         }
         // ★ 上眼皮阈值: 7/8 平滑滤波, 防止抖动
         // n 越大 → uThreshold 越大 → 上眼皮遮挡越多

@@ -1,5 +1,4 @@
 menu "Doll PWM servos (玩偶舵机)"
-    depends on ONE_G_UART1_SERVO
 
     menu "P23 / CH4 / H4"
 

@@ -439,8 +439,9 @@
             <button type="button" class="tab" aria-controls="advanced-tab" aria-pressed="false" onclick="switchTab('advanced')" data-lang="advanced_tab">Advanced</button>
             <button type="button" class="tab" aria-controls="firmware-tab" aria-pressed="false" onclick="switchTab('firmware')" data-lang="firmware_tab">Firmware</button>
         </div>
-        <div class="tab-row" @ONE_G_OPTIONAL_TAB_ROW_HIDDEN@>
-            <button type="button" class="tab" id="doll-tab-button" aria-controls="doll-tab" aria-pressed="false" onclick="switchTab('doll')" @ONE_G_DOLL_TAB_HIDDEN@ disabled>玩偶舵机</button>
+        <div class="tab-row">
+            <button type="button" class="tab" aria-controls="hardware-tab" aria-pressed="false" onclick="switchTab('hardware')">硬件设置</button>
+            <button type="button" class="tab" id="doll-tab-button" aria-controls="doll-tab" aria-pressed="false" onclick="switchTab('doll')" hidden disabled>玩偶舵机</button>
             <button type="button" class="tab" id="wake-word-tab-button" aria-controls="wake-word-tab" aria-pressed="false" onclick="switchTab('wake-word')" data-lang="wake_word_tab" @ONE_G_WAKE_WORD_TAB_HIDDEN@ disabled>自定义唤醒词</button>
         </div>
     </div>
@@ -576,6 +577,41 @@
             <button type="button" id="firmware-reboot" onclick="rebootForFirmware()" hidden>重启应用更新</button>
         </section>
     </div>
+    <div id="hardware-tab" class="tab-content">
+        <form id="hardware-form" onsubmit="saveHardwareConfig(event)">
+            <fieldset id="hardware-fields" disabled>
+                <p>
+                    <label for="hardware-driver">SPI 屏幕驱动</label>
+                    <select id="hardware-driver" required>
+                        <option value="GC9D01">GC9D01</option>
+                        <option value="GC9A01">GC9A01</option>
+                        <option value="ST7789">ST7789</option>
+                    </select>
+                </p>
+                <p>
+                    <label for="hardware-resolution">分辨率</label>
+                    <select id="hardware-resolution" required></select>
+                </p>
+                <p>
+                    <label for="hardware-layout">屏幕数量</label>
+                    <select id="hardware-layout" aria-describedby="hardware-layout-help">
+                        <option value="false">单屏</option>
+                        <option value="true">双屏</option>
+                    </select>
+                    <small id="hardware-layout-help">双屏使用两个同型号、同分辨率的屏幕并联，两屏显示相同的画面。</small>
+                </p>
+                <p>
+                    <label for="hardware-uart">UART1 扩展模块</label>
+                    <select id="hardware-uart" aria-describedby="hardware-uart-help">
+                        <option value="false">舵机扩展板（Wi-Fi 联网）</option>
+                        <option value="true">ML307 4G 模组</option>
+                    </select>
+                    <small id="hardware-uart-help">4G 模组与舵机扩展板共用 UART1，只能连接一种。更换模块或屏幕前请先断电。</small>
+                </p>
+            </fieldset>
+            <p id="hardware-status" role="status" aria-live="polite"></p>
+        </form>
+    </div>
     <div id="doll-tab" class="tab-content">
         <form id="doll-form" onsubmit="saveDollConfig(event)">
             <fieldset id="doll-settings" disabled>
@@ -591,6 +627,7 @@
                 <button type="submit" form="wifiForm" id="button" data-save-tab="wifi" data-lang="connect" disabled>Connect</button>
                 <button type="submit" form="advanced-form" id="advanced_button" data-save-tab="advanced" data-lang="save_restart" hidden disabled>Save and restart</button>
                 <button type="submit" form="ota-form" id="ota-save" data-save-tab="firmware" data-lang="save_restart" hidden disabled>Save and restart</button>
+                <button type="submit" form="hardware-form" id="hardware-save" data-save-tab="hardware" data-lang="save_restart" hidden disabled>保存并重启</button>
                 <button type="submit" form="doll-form" id="doll-save" data-save-tab="doll" data-lang="save_restart" hidden disabled>保存并重启</button>
                 <button type="submit" form="wake-word-form" id="wake-word-save" data-save-tab="wake-word" hidden>保存并重启</button>
                 <button type="button" id="portal-reboot" data-lang="exit_hotspot" onclick="rebootPortal(false)">Exit hotspot and restart</button>
@@ -2346,6 +2383,90 @@
             return panel;
         }
 
+        const hardwarePanels = [
+            {driver: 'GC9D01', resolution: '160 × 160'},
+            {driver: 'GC9A01', resolution: '240 × 240'},
+            {driver: 'ST7789', resolution: '240 × 240'},
+            {driver: 'ST7789', resolution: '240 × 320'}
+        ];
+        const hardwareFields = document.getElementById('hardware-fields');
+        const hardwareDriver = document.getElementById('hardware-driver');
+        const hardwareResolution = document.getElementById('hardware-resolution');
+        const hardwareLayout = document.getElementById('hardware-layout');
+        const hardwareUart = document.getElementById('hardware-uart');
+        const hardwareStatus = document.getElementById('hardware-status');
+        const hardwareSave = document.getElementById('hardware-save');
+        let hardwareLoading = false;
+        let hardwareLoaded = false;
+
+        function updateHardwareResolutions() {
+            const options = [];
+            hardwarePanels.forEach(({driver, resolution}, index) => {
+                if (driver === hardwareDriver.value) options.push(new Option(resolution, String(index)));
+            });
+            hardwareResolution.replaceChildren(...options);
+        }
+        hardwareDriver.addEventListener('change', updateHardwareResolutions);
+
+        async function loadHardwareConfig() {
+            if (hardwareLoading || hardwareLoaded) return;
+            hardwareLoading = true;
+            hardwareStatus.textContent = '正在读取硬件设置…';
+            try {
+                const data = await fetchWifiJson('/hardware/config', {cache: 'no-store'});
+                const panel = hardwarePanels[data.panel];
+                if (!panel) throw new Error('Invalid hardware panel');
+                hardwareDriver.value = panel.driver;
+                updateHardwareResolutions();
+                hardwareResolution.value = String(data.panel);
+                hardwareLayout.value = String(data.dual_screen);
+                hardwareLayout.disabled = !data.layout_available;
+                hardwareUart.value = String(data.modem);
+                hardwareFields.disabled = false;
+                hardwareSave.disabled = false;
+                hardwareLoaded = true;
+                hardwareStatus.textContent = data.layout_available ? ''
+                    : '当前资源包只有一种猫眼布局。完整烧录新版固件及资源后即可切换。';
+                if (data.doll_available) loadDollConfig();
+            } catch (error) {
+                hardwareStatus.textContent = '读取硬件设置失败，请重新打开此标签页重试。';
+            } finally {
+                hardwareLoading = false;
+            }
+        }
+
+        async function saveHardwareConfig(event) {
+            event.preventDefault();
+            if (isPortalBusy() || hardwareSave.disabled) return;
+            const config = {
+                panel: Number(hardwareResolution.value),
+                dual_screen: hardwareLayout.value === 'true',
+                modem: hardwareUart.value === 'true'
+            };
+            hardwareFields.disabled = hardwareSave.disabled = true;
+            setSettingsBusy(true);
+            hardwareStatus.textContent = '正在保存硬件设置…';
+            try {
+                const data = await fetchWifiJson('/hardware/config', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(config)
+                });
+                if (!data.success) throw new Error('设备未确认保存');
+            } catch (error) {
+                hardwareStatus.textContent = error.message === 'HTTP 409'
+                    ? '设备正忙或资源包缺少所选布局，请确认后重试。' : '硬件设置保存失败，请重试。';
+                return;
+            } finally {
+                hardwareFields.disabled = hardwareSave.disabled = false;
+                setSettingsBusy(false);
+            }
+            hardwareStatus.textContent = '硬件设置已保存。';
+            if (!await rebootPortal(true, '设备正在重启并应用硬件设置…')) {
+                portalActionStatus.textContent = '设置已保存。请点「退出热点并重启」应用设置。';
+            }
+        }
+
         const dollTabButton = document.getElementById('doll-tab-button');
 
         async function loadDollConfig() {
@@ -2357,6 +2478,7 @@
                 dollSettings.disabled = false;
                 dollSave.disabled = false;
                 dollTabButton.disabled = false;
+                dollTabButton.hidden = false;
             } catch (err) {
                 console.error('Error loading doll config:', err);
             }
@@ -2435,6 +2557,7 @@
             document.querySelectorAll('[data-save-tab]').forEach(save => {
                 save.hidden = save.dataset.saveTab !== tabName;
             });
+            if (tabName === 'hardware') loadHardwareConfig();
         }
 
         /**
@@ -2520,7 +2643,7 @@
             }
             if (!firmwarePage) await loadFirmwareStatus();
             if (!wakeWordTabButton.hidden) await loadWakeWordConfig();
-            if (!dollTabButton.hidden) await loadDollConfig();
+            loadHardwareConfig();
         });
 
         /**

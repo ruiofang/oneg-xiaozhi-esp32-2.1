@@ -11,14 +11,16 @@ static const char *TAG = "DualNetworkBoard";
 
 DualNetworkBoard::DualNetworkBoard(gpio_num_t ml307_tx_pin, gpio_num_t ml307_rx_pin,
                                    gpio_num_t ml307_dtr_pin, int32_t default_net_type,
-                                   bool prefer_wifi_for_provisioning)
-    : Board(), 
+                                   bool prefer_wifi_for_provisioning, bool allow_modem)
+    : Board(), allow_modem_(allow_modem),
       ml307_tx_pin_(ml307_tx_pin), 
       ml307_rx_pin_(ml307_rx_pin), 
       ml307_dtr_pin_(ml307_dtr_pin) {
     
     // 从Settings加载网络类型
-    network_type_ = prefer_wifi_for_provisioning && Settings("wifi").GetInt("force_ap") == 1
+    const bool force_wifi = !allow_modem_ ||
+        (prefer_wifi_for_provisioning && Settings("wifi").GetInt("force_ap") == 1);
+    network_type_ = force_wifi
         ? NetworkType::WIFI : LoadNetworkTypeFromSettings(default_net_type);
     
     // 只初始化当前网络类型对应的板卡
@@ -48,6 +50,9 @@ void DualNetworkBoard::InitializeCurrentBoard() {
 }
 
 void DualNetworkBoard::SwitchNetworkType() {
+    if (!allow_modem_) {
+        return;
+    }
     auto display = GetDisplay();
     if (network_type_ == NetworkType::WIFI) {    
         SaveNetworkTypeToSettings(NetworkType::ML307);
