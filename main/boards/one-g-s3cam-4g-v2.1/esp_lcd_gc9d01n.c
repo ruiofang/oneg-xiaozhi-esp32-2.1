@@ -1,5 +1,7 @@
 #include <stdlib.h>
+#include <string.h>
 #include <sys/cdefs.h>
+#include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_lcd_panel_interface.h"
@@ -14,6 +16,7 @@
 #include "esp_lcd_gc9d01n.h"
 
 static const char *TAG = "gc9d01n";
+enum { GC9D01N_PANEL_SIZE = 160 };
 
 static esp_err_t panel_gc9d01n_del(esp_lcd_panel_t *panel);
 static esp_err_t panel_gc9d01n_reset(esp_lcd_panel_t *panel);
@@ -35,9 +38,21 @@ typedef struct{
     uint8_t fb_bits_per_pixel;
     uint8_t madctl_val; // save current value of LCD_CMD_MADCTL register
     uint8_t colmod_val; // save current value of LCD_CMD_COLMOD register
+    uint8_t *rotation_buffer;
+    size_t rotation_capacity;
     const gc9d01n_lcd_init_cmd_t *init_cmds;
     uint16_t init_cmds_size;
 } gc9d01n_panel_t;
+
+static uint8_t hardware_madctl(uint8_t madctl)
+{
+    // Some GC9D01N modules leave stale pixels when MV is set. Transpose the
+    // write window and pixels in software instead, with native GRAM ordering.
+    if (madctl & LCD_CMD_MV_BIT) {
+        return madctl & ~(LCD_CMD_MV_BIT | LCD_CMD_MX_BIT | LCD_CMD_MY_BIT);
+    }
+    return madctl;
+}
 
 esp_err_t esp_lcd_new_panel_gc9d01n(const esp_lcd_panel_io_handle_t io, const esp_lcd_panel_dev_config_t *panel_dev_config, esp_lcd_panel_handle_t *ret_panel){
     esp_err_t ret = ESP_OK;
@@ -136,6 +151,11 @@ err:
 static esp_err_t panel_gc9d01n_del(esp_lcd_panel_t *panel){
     gc9d01n_panel_t *gc9d01n = __containerof(panel, gc9d01n_panel_t, base);
 
+    if (gc9d01n->rotation_buffer) {
+        // Drain asynchronous color transfers before releasing their source.
+        ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(gc9d01n->io, -1, NULL, 0), TAG, "drain color transfers failed");
+        heap_caps_free(gc9d01n->rotation_buffer);
+    }
     if (gc9d01n->reset_gpio_num >= 0){
         gpio_reset_pin(gc9d01n->reset_gpio_num);
     }
@@ -223,7 +243,8 @@ static esp_err_t panel_gc9d01n_init(esp_lcd_panel_t *panel){
     // LCD goes into sleep mode and display will be turned off after power on reset, exit sleep mode first
     ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, LCD_CMD_SLPOUT, NULL, 0), TAG, "send command failed");
     vTaskDelay(pdMS_TO_TICKS(100));
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, LCD_CMD_MADCTL, (uint8_t[]){gc9d01n->madctl_val,},1),TAG, "send command failed");
+    uint8_t madctl = hardware_madctl(gc9d01n->madctl_val);
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, LCD_CMD_MADCTL, &madctl, 1), TAG, "send command failed");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, LCD_CMD_COLMOD, (uint8_t[]){gc9d01n->colmod_val,},1),TAG, "send command failed");
 
     const gc9d01n_lcd_init_cmd_t *init_cmds = NULL;
@@ -238,11 +259,14 @@ static esp_err_t panel_gc9d01n_init(esp_lcd_panel_t *panel){
 
     bool is_cmd_overwritten = false;
     for (int i = 0; i < init_cmds_size; i++){
+        const void *data = init_cmds[i].data;
         // Check if the command has been used or conflicts with the internal
         switch (init_cmds[i].cmd){
         case LCD_CMD_MADCTL:
             is_cmd_overwritten = true;
-            gc9d01n->madctl_val = ((uint8_t *)init_cmds[i].data)[0];
+            gc9d01n->madctl_val = ((const uint8_t *)data)[0];
+            madctl = hardware_madctl(gc9d01n->madctl_val);
+            data = &madctl;
             break;
         case LCD_CMD_COLMOD:
             is_cmd_overwritten = true;
@@ -257,7 +281,7 @@ static esp_err_t panel_gc9d01n_init(esp_lcd_panel_t *panel){
             ESP_LOGW(TAG, "The %02Xh command has been used and will be overwritten by external initialization sequence", init_cmds[i].cmd);
         }
 
-        ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, init_cmds[i].cmd, init_cmds[i].data, init_cmds[i].data_bytes), TAG, "send command failed");
+        ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, init_cmds[i].cmd, data, init_cmds[i].data_bytes), TAG, "send command failed");
         vTaskDelay(pdMS_TO_TICKS(init_cmds[i].delay_ms));
     }
     ESP_LOGD(TAG, "send init commands success");
@@ -275,11 +299,50 @@ static esp_err_t panel_gc9d01n_draw_bitmap(esp_lcd_panel_t *panel, int x_start, 
     y_start += gc9d01n->y_gap;
     y_end += gc9d01n->y_gap;
 
+    const int width = x_end - x_start;
+    const int height = y_end - y_start;
+    const size_t pixel_bytes = gc9d01n->fb_bits_per_pixel / 8;
+    const size_t len = width * height * pixel_bytes;
+    const bool transpose = (gc9d01n->madctl_val & LCD_CMD_MV_BIT) != 0;
+    const bool mirror_x = (gc9d01n->madctl_val & LCD_CMD_MX_BIT) != 0;
+    const bool mirror_y = (gc9d01n->madctl_val & LCD_CMD_MY_BIT) != 0;
+    if (transpose) {
+        ESP_RETURN_ON_FALSE(x_start >= 0 && y_start >= 0 && x_end <= GC9D01N_PANEL_SIZE &&
+                            y_end <= GC9D01N_PANEL_SIZE, ESP_ERR_INVALID_ARG, TAG,
+                            "rotated write window outside panel");
+        const int column = mirror_x ? GC9D01N_PANEL_SIZE - y_end : y_start;
+        const int row = mirror_y ? GC9D01N_PANEL_SIZE - x_end : x_start;
+        x_start = column;
+        x_end = column + height;
+        y_start = row;
+        y_end = row + width;
+    }
+
     // define an area of frame memory where MCU can access
     ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, LCD_CMD_CASET, (uint8_t[]){(x_start >> 8) & 0xFF,x_start & 0xFF,((x_end - 1) >> 8) & 0xFF,(x_end - 1) & 0xFF,},4),TAG, "send command failed");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, LCD_CMD_RASET, (uint8_t[]){(y_start >> 8) & 0xFF,y_start & 0xFF,((y_end - 1) >> 8) & 0xFF,(y_end - 1) & 0xFF,},4),TAG, "send command failed");
-    // transfer frame buffer
-    size_t len = (x_end - x_start) * (y_end - y_start) * gc9d01n->fb_bits_per_pixel / 8;
+    if (transpose) {
+        // CASET/RASET have drained the previous DMA transfer, so the buffer
+        // can now grow or be reused. One RAMWR keeps one flush completion.
+        if (len > gc9d01n->rotation_capacity) {
+            uint8_t *buffer = heap_caps_realloc(gc9d01n->rotation_buffer, len, MALLOC_CAP_DMA);
+            ESP_RETURN_ON_FALSE(buffer, ESP_ERR_NO_MEM, TAG, "rotation buffer allocation failed");
+            gc9d01n->rotation_buffer = buffer;
+            gc9d01n->rotation_capacity = len;
+        }
+        const uint8_t *source = color_data;
+        uint8_t *destination = gc9d01n->rotation_buffer;
+        for (int row = 0; row < width; ++row) {
+            const int source_x = mirror_y ? width - 1 - row : row;
+            for (int column = 0; column < height; ++column) {
+                const int source_y = mirror_x ? height - 1 - column : column;
+                const size_t offset = (source_y * width + source_x) * pixel_bytes;
+                memcpy(destination, source + offset, pixel_bytes);
+                destination += pixel_bytes;
+            }
+        }
+        color_data = gc9d01n->rotation_buffer;
+    }
     ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_color(io, LCD_CMD_RAMWR, color_data, len), TAG, "send color failed");
 
     return ESP_OK;
@@ -311,7 +374,8 @@ static esp_err_t panel_gc9d01n_mirror(esp_lcd_panel_t *panel, bool mirror_x, boo
     }else{
         gc9d01n->madctl_val &= ~LCD_CMD_MY_BIT;
     }
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, LCD_CMD_MADCTL, (uint8_t[]){gc9d01n->madctl_val}, 1), TAG, "send command failed");
+    const uint8_t madctl = hardware_madctl(gc9d01n->madctl_val);
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, LCD_CMD_MADCTL, &madctl, 1), TAG, "send command failed");
     return ESP_OK;
 }
 
@@ -323,7 +387,8 @@ static esp_err_t panel_gc9d01n_swap_xy(esp_lcd_panel_t *panel, bool swap_axes){
     }else{
         gc9d01n->madctl_val &= ~LCD_CMD_MV_BIT;
     }
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, LCD_CMD_MADCTL, (uint8_t[]){gc9d01n->madctl_val}, 1), TAG, "send command failed");
+    const uint8_t madctl = hardware_madctl(gc9d01n->madctl_val);
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, LCD_CMD_MADCTL, &madctl, 1), TAG, "send command failed");
     return ESP_OK;
 }
 

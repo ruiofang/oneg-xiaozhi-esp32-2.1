@@ -593,6 +593,16 @@
                     <select id="hardware-resolution" required></select>
                 </p>
                 <p>
+                    <label for="hardware-rotation">屏幕旋转</label>
+                    <select id="hardware-rotation" required>
+                        <option value="0">使用固件默认方向</option>
+                        <option value="1">0°</option>
+                        <option value="2">90°</option>
+                        <option value="3">180°</option>
+                        <option value="4">270°</option>
+                    </select>
+                </p>
+                <p>
                     <label for="hardware-layout">屏幕数量</label>
                     <select id="hardware-layout" aria-describedby="hardware-layout-help">
                         <option value="false">单屏</option>
@@ -2392,6 +2402,7 @@
         const hardwareFields = document.getElementById('hardware-fields');
         const hardwareDriver = document.getElementById('hardware-driver');
         const hardwareResolution = document.getElementById('hardware-resolution');
+        const hardwareRotation = document.getElementById('hardware-rotation');
         const hardwareLayout = document.getElementById('hardware-layout');
         const hardwareUart = document.getElementById('hardware-uart');
         const hardwareStatus = document.getElementById('hardware-status');
@@ -2419,6 +2430,7 @@
                 hardwareDriver.value = panel.driver;
                 updateHardwareResolutions();
                 hardwareResolution.value = String(data.panel);
+                hardwareRotation.value = String(data.rotation ?? 0);
                 hardwareLayout.value = String(data.dual_screen);
                 hardwareLayout.disabled = !data.layout_available;
                 hardwareUart.value = String(data.modem);
@@ -2440,6 +2452,7 @@
             if (isPortalBusy() || hardwareSave.disabled) return;
             const config = {
                 panel: Number(hardwareResolution.value),
+                rotation: Number(hardwareRotation.value),
                 dual_screen: hardwareLayout.value === 'true',
                 modem: hardwareUart.value === 'true'
             };

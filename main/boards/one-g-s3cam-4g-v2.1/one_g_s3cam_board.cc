@@ -207,7 +207,7 @@ private:
     Button boot_button_;
     Button volume_up_button_;
     const one_g_hardware::Config& hardware_ = one_g_hardware::ActiveConfig();
-    const one_g_hardware::LcdProfile lcd_ = one_g_hardware::ProfileFor(hardware_.panel);
+    const one_g_hardware::LcdProfile lcd_ = one_g_hardware::ProfileFor(hardware_.panel, hardware_.rotation);
     OneGLcdDisplay* display_;
     enum class BootAction { None, WifiConfig, FactoryReset };
     esp_timer_handle_t boot_hold_timer_ = nullptr;

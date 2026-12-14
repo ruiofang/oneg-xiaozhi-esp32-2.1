@@ -15,6 +15,8 @@ namespace {
 
 constexpr char kNamespace[] = "network";
 constexpr char kKey[] = "one_g_hardware";
+constexpr char kRotationKey[] = "one_g_lcd_rot";
+constexpr auto kMaxRotation = static_cast<uint8_t>(LcdRotation::Degrees270);
 bool (*is_provisioning_active)() = nullptr;
 
 Config LoadConfig() {
@@ -25,8 +27,14 @@ Config LoadConfig() {
     }
     uint8_t value = 0xff;
     nvs_get_u8(nvs, kKey, &value);
+    uint8_t rotation = 0;
+    const auto rotation_result = nvs_get_u8(nvs, kRotationKey, &rotation);
     nvs_close(nvs);
-    return Decode(value, defaults);
+    auto config = Decode(value, defaults);
+    if (rotation_result == ESP_OK && rotation <= kMaxRotation) {
+        config.rotation = static_cast<LcdRotation>(rotation);
+    }
+    return config;
 }
 
 esp_err_t SaveConfig(Config config) {
@@ -41,6 +49,9 @@ esp_err_t SaveConfig(Config config) {
     }
     if (result == ESP_OK) {
         result = nvs_set_u8(nvs, kKey, Encode(config));
+    }
+    if (result == ESP_OK) {
+        result = nvs_set_u8(nvs, kRotationKey, static_cast<uint8_t>(config.rotation));
     }
     if (result == ESP_OK) {
         result = nvs_commit(nvs);
@@ -81,8 +92,9 @@ esp_err_t GetConfig(httpd_req_t* request) {
 #endif
     char json[192];
     std::snprintf(json, sizeof(json),
-        R"({"panel":%u,"dual_screen":%s,"modem":%s,"layout_available":%s,"doll_available":%s})",
-        static_cast<unsigned>(config.panel), config.dual_screen ? "true" : "false",
+        R"({"panel":%u,"rotation":%u,"dual_screen":%s,"modem":%s,"layout_available":%s,"doll_available":%s})",
+        static_cast<unsigned>(config.panel), static_cast<unsigned>(config.rotation),
+        config.dual_screen ? "true" : "false",
         config.use_modem ? "true" : "false", can_change_layout ? "true" : "false",
         ActiveConfig().use_modem ? "false" : "true");
     httpd_resp_set_type(request, "application/json");
@@ -114,15 +126,22 @@ esp_err_t SetConfig(httpd_req_t* request) {
         return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Invalid hardware configuration");
     }
     const auto* panel = cJSON_GetObjectItemCaseSensitive(json.get(), "panel");
+    const auto* rotation = cJSON_GetObjectItemCaseSensitive(json.get(), "rotation");
     const auto* dual = cJSON_GetObjectItemCaseSensitive(json.get(), "dual_screen");
     const auto* modem = cJSON_GetObjectItemCaseSensitive(json.get(), "modem");
     if (!cJSON_IsNumber(panel) || panel->valueint < 0 || panel->valueint > 3 ||
         panel->valuedouble != panel->valueint || !cJSON_IsBool(dual) || !cJSON_IsBool(modem)) {
         return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Invalid panel or UART option");
     }
-    const Config config{static_cast<Panel>(panel->valueint), cJSON_IsTrue(dual) != 0, cJSON_IsTrue(modem) != 0};
+    if (rotation && (!cJSON_IsNumber(rotation) || rotation->valueint < 0 ||
+        rotation->valueint > kMaxRotation || rotation->valuedouble != rotation->valueint)) {
+        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Invalid LCD rotation");
+    }
+    const auto previous = LoadConfig();
+    const Config config{static_cast<Panel>(panel->valueint), cJSON_IsTrue(dual) != 0, cJSON_IsTrue(modem) != 0,
+        rotation ? static_cast<LcdRotation>(rotation->valueint) : previous.rotation};
 #ifdef CONFIG_ONE_G_EYE_CAT_GIF
-    if (config.dual_screen != LoadConfig().dual_screen && !LayoutAvailable(config.dual_screen)) {
+    if (config.dual_screen != previous.dual_screen && !LayoutAvailable(config.dual_screen)) {
         httpd_resp_set_status(request, "409 Conflict");
         return httpd_resp_sendstr(request, "当前资源包缺少所选屏幕布局");
     }
@@ -171,13 +190,15 @@ esp_err_t ResetConfig() {
     if (result != ESP_OK) {
         return result;
     }
-    result = nvs_erase_key(nvs, kKey);
-    if (result == ESP_OK || result == ESP_ERR_NVS_NOT_FOUND) {
-        result = nvs_erase_key(nvs, "type");
-        if (result == ESP_OK || result == ESP_ERR_NVS_NOT_FOUND) {
-            result = nvs_commit(nvs);
+    const char* const keys[] = {kKey, kRotationKey, "type"};
+    for (const auto* key : keys) {
+        result = nvs_erase_key(nvs, key);
+        if (result != ESP_OK && result != ESP_ERR_NVS_NOT_FOUND) {
+            nvs_close(nvs);
+            return result;
         }
     }
+    result = nvs_commit(nvs);
     nvs_close(nvs);
     return result;
 }

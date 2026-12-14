@@ -7,11 +7,13 @@
 namespace one_g_hardware {
 
 enum class Panel : uint8_t { Gc9d01, Gc9a01, St7789Square, St7789Rectangular };
+enum class LcdRotation : uint8_t { FirmwareDefault, Degrees0, Degrees90, Degrees180, Degrees270 };
 
 struct Config {
     Panel panel;
     bool dual_screen;
     bool use_modem;
+    LcdRotation rotation = LcdRotation::FirmwareDefault;
 };
 
 constexpr uint8_t Encode(Config config) {
