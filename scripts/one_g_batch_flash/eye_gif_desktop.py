@@ -34,24 +34,22 @@ class UsbBridge(QObject):
     def status(self):
         return json.dumps(self.jobs.snapshot(), ensure_ascii=False)
 
-    @Slot(str, str, str, result=str)
-    def flash(self, serial, target, encoded):
+    @Slot(str, str, str, str, result=str)
+    def start(self, action, serial, target, encoded):
         try:
-            if not encoded or len(encoded) > 4 * ((ASSETS_CAPACITY + 2) // 3):
-                raise ValueError("GIF 文件大小无效。")
-            gif = base64.b64decode(encoded, validate=True)
-        except ValueError as error:
-            return json.dumps({"error": str(error)}, ensure_ascii=False)
-        return self.submit(serial, target, gif)
-
-    @Slot(str, result=str)
-    def restore(self, serial):
-        return self.submit(serial, "", None)
-
-    def submit(self, serial, target, data):
-        try:
-            return json.dumps({"id": self.jobs.start_job(serial, target, data)})
+            if len(encoded) > 4 * ((ASSETS_CAPACITY + 2) // 3):
+                raise ValueError("文件大小无效。")
+            data = base64.b64decode(encoded, validate=True) if encoded else None
+            return json.dumps({"id": self.jobs.start_job(action, serial, target, data)})
         except (ValueError, OSError, ImportError) as error:
+            return json.dumps({"error": str(error)}, ensure_ascii=False)
+
+    @Slot(int, result=str)
+    def backupFile(self, job_id):
+        try:
+            image = self.jobs.backup_bytes(job_id)
+            return json.dumps({"data": base64.b64encode(image).decode("ascii")})
+        except ValueError as error:
             return json.dumps({"error": str(error)}, ensure_ascii=False)
 
 
@@ -128,7 +126,11 @@ class EditorWindow(QMainWindow):
     def save_download(self, request):
         suggested = Path(request.suggestedFileName()).name
         suffix = Path(suggested).suffix
-        filter_text = "GIF 图片 (*.gif)" if suffix == ".gif" else "编辑参数 (*.json)"
+        filter_text = {
+            ".gif": "GIF 图片 (*.gif)",
+            ".json": "编辑参数 (*.json)",
+            ".bin": "ONE-G 资源备份 (*.bin)",
+        }.get(suffix, "所有文件 (*)")
         filename, _ = QFileDialog.getSaveFileName(
             self, "保存 " + suggested, str(Path(self.save_dir) / suggested), filter_text,
         )

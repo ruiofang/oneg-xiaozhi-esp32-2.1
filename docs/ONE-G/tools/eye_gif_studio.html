@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>猫眼 GIF 编辑器</title>
+  <title>ONE-G 猫眼 GIF v1.1.0</title>
   <style>
     :root {
       color-scheme: dark;
@@ -79,8 +79,8 @@
 <body>
 <main>
   <header>
-    <h1>猫眼 GIF 编辑器</h1>
-    <span class="muted">本地编辑 · 导出循环 GIF</span>
+    <h1>ONE-G 猫眼 GIF</h1>
+    <span class="muted">v1.1.0 · 更新于 <time datetime="2026-12-14">2026-12-14</time></span>
   </header>
   <div class="grid">
     <section class="panel preview" aria-labelledby="preview-title">
@@ -94,6 +94,14 @@
           <option value="gc9a01">GC9A01 圆屏 · 240 × 240</option>
           <option value="st7789-square">ST7789 方屏 · 240 × 240</option>
           <option value="st7789-portrait">ST7789 竖屏 · 240 × 320</option>
+        </select>
+      </label>
+      <label class="field screen-field" for="rotation">屏幕旋转
+        <select id="rotation">
+          <option value="0" selected>0°</option>
+          <option value="90">90° 顺时针</option>
+          <option value="180">180°</option>
+          <option value="270">270° 顺时针</option>
         </select>
       </label>
       <div class="stage">
@@ -226,7 +234,16 @@
             <button class="primary" id="usb-flash" type="button">写入表情</button>
             <button id="usb-restore" type="button">恢复上次备份</button>
           </div>
-          <p class="muted">使用已启用 GIF 动态猫眼的 V2.1 固件。USB 写入使用固件兼容的 160 × 160 GIF，设备按屏幕短边等比放大。USB 写入期间请保持连接。</p>
+          <div class="section">
+            <h2>整套资源备份与烧写</h2>
+            <div class="row settings">
+              <button id="usb-backup" type="button">备份整套资源</button>
+              <button id="usb-flash-assets" type="button">烧写资源 BIN</button>
+              <input id="assets-file" type="file" accept=".bin,application/octet-stream" hidden>
+            </div>
+            <p class="muted">备份或烧写整个资源分区，包括猫眼 GIF、字体和语音模型。请使用与设备固件匹配的资源 BIN。</p>
+          </div>
+          <p class="muted">单个表情使用 160 × 160 GIF 写入设备。旋转应用于预览和生成的 GIF。设备 LCD 方向可在设备配网页的「硬件设置」调整。</p>
           <p class="status muted" id="usb-status" role="status"></p>
         </div>
       </div>
@@ -244,7 +261,18 @@ const SCREENS = Object.freeze({
     'st7789-square': {width: 240, height: 240, round: false},
     'st7789-portrait': {width: 240, height: 320, round: false},
 });
-const selectedScreen = () => SCREENS[$('screen').value];
+const ROTATIONS = [0, 90, 180, 270];
+const selectedRotation = () => Number($('rotation').value);
+const selectedScreen = () => orientedScreen(SCREENS[$('screen').value], selectedRotation());
+
+function orientedScreen(screen, rotation) {
+    const swap = rotation % 180 !== 0;
+    return {
+        width: swap ? screen.height : screen.width,
+        height: swap ? screen.width : screen.height,
+        round: screen.round, rotation,
+    };
+}
 const TAU = Math.PI * 2;
 const SETTINGS_FORMAT = 'one-g-cat-eye-gif';
 const $ = id => document.getElementById(id);
@@ -501,13 +529,16 @@ function drawEye(ctx, state, seconds, right) {
     drawAccent(ctx, state, x, y, width, height, side, animation * 2);
 }
 
-function drawFrame(canvas, ctx, state, seconds) {
+function drawFrame(canvas, ctx, state, seconds, rotation) {
     const side = Math.min(canvas.width, canvas.height);
     const scale = side / DESIGN_SIZE;
     ctx.resetTransform();
     ctx.fillStyle = state.background;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.setTransform(scale, 0, 0, scale, (canvas.width - side) / 2, (canvas.height - side) / 2);
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate(rotation * Math.PI / 180);
+    ctx.scale(scale, scale);
+    ctx.translate(-DESIGN_SIZE / 2, -DESIGN_SIZE / 2);
     drawEye(ctx, state, seconds, false);
     if (state.layout === 'dual') drawEye(ctx, state, seconds, true);
 }
@@ -708,13 +739,18 @@ async function decodeImport(file, size, report) {
     }
     const canvas = frameCanvas(size);
     const ctx = canvas.getContext('2d', {alpha: false, willReadFrequently: true});
-    const scale = Math.min(size.width / width, size.height / height);
+    const swap = size.rotation % 180 !== 0;
+    const scale = Math.min((swap ? size.height : size.width) / width,
+        (swap ? size.width : size.height) / height);
     const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
-    const x = Math.floor((size.width - w) / 2), y = Math.floor((size.height - h) / 2);
     const readFrame = image => {
         ctx.fillStyle = '#000000';
         ctx.fillRect(0, 0, size.width, size.height);
-        ctx.drawImage(image, x, y, w, h);
+        ctx.save();
+        ctx.translate(size.width / 2, size.height / 2);
+        ctx.rotate(size.rotation * Math.PI / 180);
+        ctx.drawImage(image, -w / 2, -h / 2, w, h);
+        ctx.restore();
         return ctx.getImageData(0, 0, size.width, size.height).data;
     };
 
@@ -773,7 +809,7 @@ async function encodeGif(state, size, report, clip = imported) {
     const background = Number.parseInt(state.background.slice(1), 16);
 
     for (let i = 0; i < frameCount; i++) {
-        drawFrame(canvas, ctx, state, i / state.fps);
+        drawFrame(canvas, ctx, state, i / state.fps, size.rotation);
         frames.push(ctx.getImageData(0, 0, size.width, size.height).data);
         if (i % 8 === 0) {
             report(Math.round(50 * i / frameCount));
@@ -856,7 +892,7 @@ function updatePreview(now) {
         previewContext.putImageData(new ImageData(pixels, preview.width, preview.height), 0, 0);
     } else {
         const frame = Math.floor(position * state.fps) / state.fps;
-        drawFrame(preview, previewContext, state, frame);
+        drawFrame(preview, previewContext, state, frame, currentRotation);
     }
     $('seek').value = Math.round(position / duration * 1000);
     $('time').value = position.toFixed(2) + ' 秒';
@@ -879,7 +915,7 @@ function setUsbStatus(text, error = false) {
 
 function setBusy(value) {
     busy = value;
-    for (const id of ['screen', 'download', 'import-image', 'template-mode', 'open-settings', 'usb-refresh', 'usb-device', 'usb-target']) {
+    for (const id of ['screen', 'rotation', 'download', 'import-image', 'template-mode', 'open-settings', 'usb-refresh', 'usb-device', 'usb-target']) {
         $(id).disabled = busy;
     }
     updateUsbButtons();
@@ -887,8 +923,9 @@ function setBusy(value) {
 
 function updateUsbButtons() {
     const enabled = !busy && Boolean($('usb-device').value);
-    $('usb-flash').disabled = !enabled;
-    $('usb-restore').disabled = !enabled;
+    for (const id of ['usb-flash', 'usb-restore', 'usb-backup', 'usb-flash-assets']) {
+        $(id).disabled = !enabled;
+    }
 }
 
 function applyScreen() {
@@ -1019,28 +1056,30 @@ function downloadBlob(blob, filename) {
 }
 
 let currentScreen = DEFAULT_SCREEN;
-$('screen').addEventListener('change', async event => {
-    const select = event.target;
-    if (!importedFile) {
-        currentScreen = select.value;
-        applyScreen();
-        return;
+let currentRotation = 0;
+async function changeScreen() {
+    if (importedFile) {
+        setBusy(true);
+        try {
+            imported = await decodeImport(importedFile, selectedScreen(), progress =>
+                setStatus('正在转换图片… ' + progress + '%'));
+            updateImportSummary();
+            setStatus('已按所选屏幕和角度转换。');
+        } catch (error) {
+            $('screen').value = currentScreen;
+            $('rotation').value = currentRotation;
+            setStatus('无法转换。' + error.message, true);
+            return;
+        } finally {
+            setBusy(false);
+        }
     }
-    setBusy(true);
-    try {
-        imported = await decodeImport(importedFile, selectedScreen(), progress =>
-            setStatus('正在转换 GIF… ' + progress + '%'));
-        currentScreen = select.value;
-        applyScreen();
-        updateImportSummary();
-        setStatus('已按所选屏幕转换。');
-    } catch (error) {
-        select.value = currentScreen;
-        setStatus('无法转换。' + error.message, true);
-    } finally {
-        setBusy(false);
-    }
-});
+    currentScreen = $('screen').value;
+    currentRotation = selectedRotation();
+    applyScreen();
+}
+$('screen').addEventListener('change', changeScreen);
+$('rotation').addEventListener('change', changeScreen);
 
 $('import-image').addEventListener('click', () => $('image-file').click());
 $('image-file').addEventListener('change', async event => {
@@ -1096,38 +1135,43 @@ $('download').addEventListener('click', async () => {
     }
 });
 
+function encodeBody(blob) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(',', 2)[1]);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob);
+    });
+}
+
 async function usbRequest(url, options) {
     if (window.oneGDesktopBridge) {
         const bridge = await window.oneGDesktopBridge;
         const path = new URL(url, 'http://localhost');
-        const serial = path.searchParams.get('serial');
+        const params = path.searchParams;
         let method;
         let args = [];
         if (path.pathname === '/api/devices') method = 'devices';
-        if (path.pathname === '/api/status') method = 'status';
-        if (path.pathname === '/api/restore') {
-            method = 'restore';
-            args = [serial];
+        else if (path.pathname === '/api/status') method = 'status';
+        else if (path.pathname === '/api/backup-file') {
+            method = 'backupFile';
+            args = [Number(params.get('id'))];
+        } else {
+            method = 'start';
+            const body = options?.body ? await encodeBody(options.body) : '';
+            args = [path.pathname.slice('/api/'.length), params.get('serial'), params.get('target') || '', body];
         }
-        if (path.pathname === '/api/flash') {
-            method = 'flash';
-            const dataUrl = await new Promise((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onload = () => resolve(reader.result);
-                reader.onerror = () => reject(reader.error);
-                reader.readAsDataURL(options.body);
-            });
-            args = [serial, path.searchParams.get('target'), dataUrl.split(',', 2)[1]];
-        }
-        if (!method) throw new Error('USB 请求无效。');
         const data = await new Promise(resolve => bridge[method](...args, result => resolve(JSON.parse(result))));
         if (data.error && !Object.hasOwn(data, 'running')) throw new Error(data.error);
+        if (method === 'backupFile') {
+            const bytes = Uint8Array.from(atob(data.data), char => char.charCodeAt(0));
+            return new Blob([bytes], {type: 'application/octet-stream'});
+        }
         return data;
     }
     const response = await fetch(url, options);
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || 'USB 请求失败。');
-    return data;
+    if (!response.ok) throw new Error((await response.json()).error || 'USB 请求失败。');
+    return url.startsWith('/api/backup-file?') ? response.blob() : response.json();
 }
 
 async function refreshUsb(initial = false) {
@@ -1152,34 +1196,49 @@ async function refreshUsb(initial = false) {
     }
 }
 
-async function usbJob(restore) {
-    if (busy || !$('usb-device').value) return;
+async function usbJob(action, file) {
     const selector = $('usb-device');
+    if (busy || !selector.value) return;
+    const serial = selector.value;
     const target = $('usb-target').value;
     const port = selector.selectedOptions[0].textContent;
-    const action = restore ? '恢复上一次资源备份' : `替换表情 ${target}`;
-    if (!window.confirm(`设备 ${port}\n${action}，完成后设备会重启。`)) return;
-    const query = new URLSearchParams({serial: selector.value, target});
+    const labels = {
+        flash: `替换表情 ${target}`,
+        restore: '恢复上一次资源备份',
+        backup: '读取并保存整套资源',
+        'flash-assets': `烧写整套资源 ${file?.name ?? ''}。请确认 BIN 与设备固件匹配`,
+    };
+    if (file && (!file.size || file.size > 0x980000)) {
+        setUsbStatus('文件为空或超过资源分区容量。', true);
+        return;
+    }
+    if (!window.confirm(`设备 ${port}\n${labels[action]}，完成后设备会重启。`)) return;
+    const query = new URLSearchParams({serial, target});
     setBusy(true);
     try {
-        let body;
-        if (!restore) {
-            const usbSize = SCREENS[DEFAULT_SCREEN];
-            const clip = importedFile && selectedScreen() !== usbSize
+        let body = file;
+        if (action === 'flash') {
+            const usbSize = orientedScreen(SCREENS[DEFAULT_SCREEN], currentRotation);
+            const clip = importedFile && currentScreen !== DEFAULT_SCREEN
                 ? await decodeImport(importedFile, usbSize, progress =>
                     setUsbStatus('正在转换为设备兼容 GIF… ' + progress + '%'))
                 : imported;
             body = await encodeGif({...state}, usbSize, progress =>
                 setUsbStatus('正在生成设备兼容 GIF… ' + progress + '%'), clip);
         }
-        const {id} = await usbRequest('/api/' + (restore ? 'restore' : 'flash') + '?' + query, {
-            method: 'POST', body,
-        });
+        const {id} = await usbRequest('/api/' + action + '?' + query, {method: 'POST', body});
         while (true) {
             const job = await usbRequest('/api/status');
             if (job.id !== id) throw new Error('USB 任务已变化，请检查设备。');
             setUsbStatus(job.running ? job.message + ' ' + job.percent + '%' : job.message, job.error);
-            if (!job.running) break;
+            if (!job.running) {
+                if (action === 'backup' && !job.error) {
+                    const image = await usbRequest('/api/backup-file?id=' + id);
+                    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+                    downloadBlob(image, `ONE-G-assets-${serial}-${stamp}.bin`);
+                }
+                break;
+            }
             await new Promise(resolve => setTimeout(resolve, 600));
         }
     } catch (error) {
@@ -1191,12 +1250,19 @@ async function usbJob(restore) {
 
 $('usb-device').addEventListener('change', updateUsbButtons);
 $('usb-refresh').addEventListener('click', () => refreshUsb());
-$('usb-flash').addEventListener('click', () => usbJob(false));
-$('usb-restore').addEventListener('click', () => usbJob(true));
+$('usb-flash').addEventListener('click', () => usbJob('flash'));
+$('usb-restore').addEventListener('click', () => usbJob('restore'));
+$('usb-backup').addEventListener('click', () => usbJob('backup'));
+$('usb-flash-assets').addEventListener('click', () => $('assets-file').click());
+$('assets-file').addEventListener('change', event => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (file) usbJob('flash-assets', file);
+});
 
 $('save-settings').addEventListener('click', () => {
     const name = filenameStem($('filename').value);
-    const data = {format: SETTINGS_FORMAT, version: 1, preset: $('preset').value, name, screen: currentScreen, state};
+    const data = {format: SETTINGS_FORMAT, version: 1, preset: $('preset').value, name, screen: currentScreen, rotation: currentRotation, state};
     downloadBlob(new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'}), name + '.json');
     setStatus('已导出可再次编辑的参数。');
 });
@@ -1210,7 +1276,7 @@ $('settings-file').addEventListener('change', async event => {
     try {
         if (file.size > 32768) throw new Error('Setting file too large');
         const data = JSON.parse(await file.text());
-        if (data.format !== SETTINGS_FORMAT || data.version !== 1 ||
+        if (![SETTINGS_FORMAT, 'ruio-cat-eye-gif'].includes(data.format) || data.version !== 1 ||
             !Object.hasOwn(PRESETS, data.preset) || typeof data.name !== 'string' ||
             !data.state || typeof data.state !== 'object') throw new Error('Unknown format');
 
@@ -1234,8 +1300,12 @@ $('settings-file').addEventListener('change', async event => {
         }
         const screen = data.screen ?? DEFAULT_SCREEN;
         if (!Object.hasOwn(SCREENS, screen)) throw new Error('Invalid screen');
+        const rotation = data.rotation ?? 0;
+        if (!ROTATIONS.includes(rotation)) throw new Error('Invalid rotation');
         currentScreen = screen;
+        currentRotation = rotation;
         $('screen').value = screen;
+        $('rotation').value = rotation;
         applyScreen();
         state = loaded;
         $('preset').value = data.preset;

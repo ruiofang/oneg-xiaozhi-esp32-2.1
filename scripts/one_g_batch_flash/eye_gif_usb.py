@@ -31,6 +31,8 @@ ENTRY = struct.Struct("<32sIIHH")
 GIF_SIZE = 160
 FLASH_BAUD = 460800
 DEFAULT_BACKUP_DIR = Path.home() / ".local/state/one-g-eye-gif/backups"
+LEGACY_BACKUP_DIR = Path.home() / ".local/state/ruio-eye-gif/backups"
+USB_ACTIONS = ("flash", "restore", "backup", "flash-assets")
 
 
 @dataclass(frozen=True)
@@ -138,16 +140,18 @@ def replace_expression(image, target, gif):
 def read_assets(stub, report):
     header = stub.read_flash(ASSETS_OFFSET, HEADER.size)
     if len(header) != HEADER.size:
-        raise ValueError("资源分区文件头读取不完整。")
+        raise OSError("资源分区文件头读取不完整。")
     count, _, size = HEADER.unpack(header)
     if not count or count * ENTRY.size > size or size > ASSETS_CAPACITY - HEADER.size:
-        raise ValueError("设备资源分区文件头无效，可尝试恢复上一次备份。")
+        raise ValueError("设备资源分区文件头无效，可尝试烧写已保存的资源 BIN。")
     report("读取现有资源…", 5)
 
     def progress(done, total):
         report("读取现有资源…", 5 + done * 52 // total)
 
     body = stub.read_flash(ASSETS_OFFSET + HEADER.size, size, progress)
+    if len(body) != size:
+        raise OSError("资源分区读取不完整。")
     return header + body
 
 
@@ -184,20 +188,43 @@ def write_assets(stub, image, report):
         raise ValueError("资源分区回读校验失败。")
 
 
-def flash_expression(device, target, gif, backup_dir, report):
+def asset_manifest(image):
+    assets = unpack_assets(image)
+    try:
+        index = json.loads(assets[b"index.json"].data)
+    except (KeyError, ValueError) as error:
+        raise ValueError("资源包缺少有效的 index.json。") from error
+    if not isinstance(index, dict) or index.get("version") != 1:
+        raise ValueError("资源索引版本与 ONE-G V2.1 不匹配。")
+    try:
+        required = list(index.get("extra_files", []))
+        required.extend(entry["file"] for entry in index.get("emoji_collection", []))
+        required.extend(index[key] for key in ("text_font", "srmodels") if key in index)
+        if any(name.encode("utf-8") not in assets for name in required):
+            raise ValueError("资源索引引用了缺失的文件。")
+    except (AttributeError, KeyError, TypeError) as error:
+        raise ValueError("资源索引中的文件列表无效。") from error
+    return index
+
+
+def run_usb_action(device, action, target, data, backup_dir, report):
     import esptool
 
     if esptool.__version__ != ESPTOOL_VERSION:
         raise ValueError(f"请使用 esptool {ESPTOOL_VERSION}。")
     backup = backup_dir / f"{device.serial}.bin"
-    recovery = gif is None
-    if recovery:
-        if not backup.is_file() or backup.stat().st_size > ASSETS_CAPACITY:
+    if action == "restore":
+        source = backup
+        if backup_dir == DEFAULT_BACKUP_DIR and not source.is_file():
+            source = LEGACY_BACKUP_DIR / backup.name
+        if not source.is_file() or source.stat().st_size > ASSETS_CAPACITY:
             raise ValueError("本机没有这台设备的有效资源备份。")
-        image = backup.read_bytes()
-        unpack_assets(image)
+        data = source.read_bytes()
+        unpack_assets(data)
+
     report("连接 ESP32-S3 下载模式…", 0)
     reset_failed = False
+    exported = None
     with connect_usb(device) as (chip, _):
         verify_usb_target(chip, device)
         stub = chip if chip.IS_STUB else chip.run_stub()
@@ -205,24 +232,50 @@ def flash_expression(device, target, gif, backup_dir, report):
             stub.change_baud(FLASH_BAUD)
             stub.flash_set_parameters(ASSETS_OFFSET + ASSETS_CAPACITY)
             validate_partition_table(stub.read_flash(TABLE_OFFSET, TABLE_CAPACITY))
-            if not recovery:
+            image = data
+            if action == "backup":
+                exported = read_assets(stub, report)
+                asset_manifest(exported)
+                report("校验备份…", 94)
+                if stub.flash_md5sum(ASSETS_OFFSET, len(exported)) != hashlib.md5(exported).hexdigest():
+                    raise ValueError("备份回读校验失败。")
+            elif action == "flash":
                 original = read_assets(stub, report)
-                image = replace_expression(original, target, gif)
+                image = replace_expression(original, target, data)
                 if image == original:
-                    return "表情与设备中的文件相同。"
+                    return "表情与设备中的文件相同。", None
                 save_backup(backup, original)
-            try:
-                write_assets(stub, image, report)
-            except Exception as error:
-                raise ValueError(f"写入或校验失败。重新连接后可用「恢复上次备份」。{error}") from error
+            elif action == "flash-assets":
+                # A damaged assets partition can be recovered from an exported BIN.
+                try:
+                    original = read_assets(stub, report)
+                    current_index = asset_manifest(original)
+                except ValueError:
+                    current_index = None
+                if current_index is not None:
+                    if current_index != asset_manifest(image):
+                        raise ValueError("资源索引与设备当前资源不匹配，请选择同一固件和资源版本的备份。")
+                    save_backup(backup, original)
+            if action != "backup":
+                try:
+                    write_assets(stub, image, report)
+                except Exception as error:
+                    raise ValueError(f"写入或校验失败。可重新连接设备并烧写保存的备份。{error}") from error
         finally:
             try:
                 stub.watchdog_reset()
             except Exception as error:
                 reset_failed = True
                 print(f"设备复位未完成：{error}", flush=True)
-    result = "备份已恢复并校验。" if recovery else "表情已写入并通过校验。"
-    return result + "自动重启未确认，请按板上的 RST 键。" if reset_failed else result
+    result = {
+        "backup": "整套资源已读取并通过校验。",
+        "flash": "表情已写入并通过校验。",
+        "restore": "备份已恢复并通过校验。",
+        "flash-assets": "整套资源已烧写并通过校验。",
+    }[action]
+    if reset_failed:
+        result += "自动重启未确认，请按板上的 RST 键。"
+    return result, exported
 
 
 def list_usb_devices():
@@ -234,6 +287,7 @@ class FlashJobs:
         self.backup_dir = backup_dir
         self.lock = Lock()
         self.job = {"id": 0, "running": False}
+        self.backup_result = (0, None)
 
     def snapshot(self):
         with self.lock:
@@ -243,11 +297,21 @@ class FlashJobs:
         with self.lock:
             self.job.update(fields)
 
-    def start_job(self, serial, target, gif):
-        if gif is not None:
-            if not re.fullmatch(r"[a-z]{1,18}", target) or not 0 < len(gif) <= ASSETS_CAPACITY:
+    def backup_bytes(self, job_id):
+        with self.lock:
+            if self.backup_result[0] != job_id or self.backup_result[1] is None:
+                raise ValueError("此任务没有可下载的备份。")
+            return self.backup_result[1]
+
+    def start_job(self, action, serial, target="", data=None):
+        if action not in USB_ACTIONS:
+            raise ValueError("USB 操作无效。")
+        if action == "flash":
+            if not re.fullmatch(r"[a-z]{1,18}", target) or not data or len(data) > ASSETS_CAPACITY:
                 raise ValueError("表情目标或文件大小无效。")
-            validate_gif(gif)
+            validate_gif(data)
+        elif action == "flash-assets":
+            asset_manifest(data or b"")
         device = scan_devices().get(serial)
         if device is None:
             raise ValueError("USB 设备已断开，请刷新设备列表。")
@@ -256,19 +320,22 @@ class FlashJobs:
                 raise ValueError("有一项 USB 写入正在运行。")
             job_id = self.job["id"] + 1
             self.job = {"id": job_id, "running": True, "message": "等待 USB…", "percent": 0}
-        Thread(target=self.run_job, args=(device, target, gif), daemon=False).start()
+        Thread(target=self.run_job, args=(device, action, target, data), daemon=False).start()
         return job_id
 
-    def run_job(self, device, target, gif):
+    def run_job(self, device, action, target, data):
         try:
-            message = flash_expression(
-                device, target, gif, self.backup_dir,
+            message, exported = run_usb_action(
+                device, action, target, data, self.backup_dir,
                 lambda message, percent: self.update(message=message, percent=percent),
             )
         except Exception as error:
             self.update(running=False, error=True, message=str(error))
         else:
-            self.update(running=False, error=False, message=message, percent=100)
+            with self.lock:
+                if exported is not None:
+                    self.backup_result = (self.job["id"], exported)
+                self.job.update(running=False, error=False, message=message, percent=100)
 
 
 class EditorServer(ThreadingHTTPServer):
@@ -304,6 +371,14 @@ class EditorHandler(BaseHTTPRequestHandler):
             self.reply(list_usb_devices())
         elif self.path == "/api/status":
             self.reply(self.server.jobs.snapshot())
+        elif (url := urlsplit(self.path)).path == "/api/backup-file":
+            try:
+                job_id = int(parse_qs(url.query).get("id", ["0"])[0])
+                image = self.server.jobs.backup_bytes(job_id)
+            except ValueError as error:
+                self.reply({"error": str(error)}, 404)
+            else:
+                self.reply(image, mime="application/octet-stream")
         else:
             self.reply({"error": "页面不存在。"}, 404)
 
@@ -312,7 +387,8 @@ class EditorHandler(BaseHTTPRequestHandler):
             self.reply({"error": "仅限本地编辑器。"}, 403)
             return
         url = urlsplit(self.path)
-        if url.path not in ("/api/flash", "/api/restore"):
+        action = url.path.removeprefix("/api/")
+        if url.path != "/api/" + action or action not in USB_ACTIONS:
             self.reply({"error": "页面不存在。"}, 404)
             return
         try:
@@ -321,16 +397,16 @@ class EditorHandler(BaseHTTPRequestHandler):
             target = args.get("target", [""])[0]
             self.connection.settimeout(10)
             length = int(self.headers.get("Content-Length", "0"))
-            gif = None
-            if url.path == "/api/flash":
+            data = None
+            if action in ("flash", "flash-assets"):
                 if not 0 < length <= ASSETS_CAPACITY:
-                    raise ValueError("GIF 文件大小无效。")
-                gif = self.rfile.read(length)
-                if len(gif) != length:
-                    raise ValueError("未收到完整的 GIF。")
+                    raise ValueError("文件大小超过资源分区容量或文件为空。")
+                data = self.rfile.read(length)
+                if len(data) != length:
+                    raise ValueError("未收到完整的文件。")
             elif length != 0:
-                raise ValueError("恢复备份不需要上传文件。")
-            job_id = self.server.jobs.start_job(serial, target, gif)
+                raise ValueError("此操作无需上传文件。")
+            job_id = self.server.jobs.start_job(action, serial, target, data)
         except (ValueError, OSError) as error:
             self.reply({"error": str(error)}, 400)
         else:
