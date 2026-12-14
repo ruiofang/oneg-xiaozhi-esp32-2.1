@@ -1,6 +1,8 @@
 // Included by the board-specific wifi_configuration_ap.cc.
+#include <esp_random.h>
 #include <freertos/task.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <new>
 #include <string_view>
@@ -31,6 +33,12 @@ std::atomic<bool> provisioning_retrying{false};
 bool provisioning_initial_scan_pending = false;
 bool provisioning_scanning = false;
 bool provisioning_scan_failed = false;
+
+// Pick once at SoftAP startup, before the portal begins serving clients.
+uint8_t PickProvisioningChannel() {
+    constexpr std::array<uint8_t, 3> channels{1, 6, 11};
+    return channels[esp_random() % channels.size()];
+}
 
 // Called with the portal mutex held. A concurrent request uses the same scan.
 bool StartProvisioningScan() {

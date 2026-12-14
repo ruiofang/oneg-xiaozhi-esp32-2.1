@@ -32,10 +32,11 @@
       padding: 14px; border: 1px solid #2d3a36; border-radius: 12px; background: #0c1513;
     }
     canvas {
-      width: min(100%, 352px); aspect-ratio: 1; height: auto;
+      width: min(100%, 352px); height: auto;
       display: block; border: 1px solid #54645e; background: #000;
     }
     canvas.round { border-radius: 50%; }
+    .screen-field { margin-top: 8px; }
     .transport { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
     .transport output { min-width: 4em; text-align: right; font-variant-numeric: tabular-nums; }
     .editor { padding: 16px; }
@@ -79,7 +80,7 @@
 <main>
   <header>
     <h1>猫眼 GIF 编辑器</h1>
-    <span class="muted">本地编辑 · 导出 160 × 160 循环 GIF</span>
+    <span class="muted">本地编辑 · 导出循环 GIF</span>
   </header>
   <div class="grid">
     <section class="panel preview" aria-labelledby="preview-title">
@@ -87,8 +88,16 @@
         <h2 id="preview-title">实时预览</h2>
         <label class="check"><input id="round" type="checkbox" checked> 圆屏遮罩</label>
       </div>
+      <label class="field screen-field" for="screen">屏幕规格
+        <select id="screen">
+          <option value="gc9d01" selected>GC9D01 圆屏 · 160 × 160（出厂）</option>
+          <option value="gc9a01">GC9A01 圆屏 · 240 × 240</option>
+          <option value="st7789-square">ST7789 方屏 · 240 × 240</option>
+          <option value="st7789-portrait">ST7789 竖屏 · 240 × 320</option>
+        </select>
+      </label>
       <div class="stage">
-        <canvas id="preview" class="round" width="320" height="320" role="img" aria-label="猫眼动画预览"></canvas>
+        <canvas id="preview" class="round" width="160" height="160" role="img" aria-label="猫眼动画预览"></canvas>
       </div>
       <div class="transport" id="transport">
         <button id="play" type="button">暂停</button>
@@ -202,7 +211,7 @@
       <div id="import-details" class="section" hidden>
         <h2>图片转换</h2>
         <p class="muted" id="import-summary"></p>
-        <p class="muted">等比缩放至 160 × 160，留白和透明区域填黑。</p>
+        <p class="muted">等比缩放至所选屏幕分辨率，留白和透明区域填黑。</p>
       </div>
       <div class="section" id="usb-section">
         <h2>写入 ESP32-S3</h2>
@@ -217,7 +226,7 @@
             <button class="primary" id="usb-flash" type="button">写入表情</button>
             <button id="usb-restore" type="button">恢复上次备份</button>
           </div>
-          <p class="muted">使用已启用 GIF 动态猫眼的 V2.1 固件。USB 写入期间请保持连接。</p>
+          <p class="muted">使用已启用 GIF 动态猫眼的 V2.1 固件。USB 写入使用固件兼容的 160 × 160 GIF，设备按屏幕短边等比放大。USB 写入期间请保持连接。</p>
           <p class="status muted" id="usb-status" role="status"></p>
         </div>
       </div>
@@ -227,7 +236,15 @@
 <script>
 'use strict';
 
-const FRAME_SIZE = 160;
+const DESIGN_SIZE = 160;
+const DEFAULT_SCREEN = 'gc9d01';
+const SCREENS = Object.freeze({
+    gc9d01: {width: 160, height: 160, round: true},
+    gc9a01: {width: 240, height: 240, round: true},
+    'st7789-square': {width: 240, height: 240, round: false},
+    'st7789-portrait': {width: 240, height: 320, round: false},
+});
+const selectedScreen = () => SCREENS[$('screen').value];
 const TAU = Math.PI * 2;
 const SETTINGS_FORMAT = 'one-g-cat-eye-gif';
 const $ = id => document.getElementById(id);
@@ -485,9 +502,12 @@ function drawEye(ctx, state, seconds, right) {
 }
 
 function drawFrame(canvas, ctx, state, seconds) {
-    ctx.setTransform(canvas.width / FRAME_SIZE, 0, 0, canvas.height / FRAME_SIZE, 0, 0);
+    const side = Math.min(canvas.width, canvas.height);
+    const scale = side / DESIGN_SIZE;
+    ctx.resetTransform();
     ctx.fillStyle = state.background;
-    ctx.fillRect(0, 0, FRAME_SIZE, FRAME_SIZE);
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(scale, 0, 0, scale, (canvas.width - side) / 2, (canvas.height - side) / 2);
     drawEye(ctx, state, seconds, false);
     if (state.layout === 'dual') drawEye(ctx, state, seconds, true);
 }
@@ -581,12 +601,12 @@ function indexFrame(frame, palette, cache) {
     return indices;
 }
 
-function deltaRectangle(current, previous) {
-    if (!previous) return {x: 0, y: 0, w: FRAME_SIZE, h: FRAME_SIZE, pixels: current};
-    let left = FRAME_SIZE, top = FRAME_SIZE, right = -1, bottom = -1;
+function deltaRectangle(current, previous, width, height) {
+    if (!previous) return {x: 0, y: 0, w: width, h: height, pixels: current};
+    let left = width, top = height, right = -1, bottom = -1;
     for (let i = 0; i < current.length; i++) {
         if (current[i] === previous[i]) continue;
-        const x = i % FRAME_SIZE, y = Math.floor(i / FRAME_SIZE);
+        const x = i % width, y = Math.floor(i / width);
         left = Math.min(left, x);
         top = Math.min(top, y);
         right = Math.max(right, x);
@@ -596,7 +616,7 @@ function deltaRectangle(current, previous) {
     const w = right - left + 1, h = bottom - top + 1;
     const pixels = new Uint8Array(w * h);
     for (let row = 0; row < h; row++) {
-        const start = (top + row) * FRAME_SIZE + left;
+        const start = (top + row) * width + left;
         for (let column = 0; column < w; column++) {
             const i = start + column;
             pixels[row * w + column] = current[i] === previous[i] ? TRANSPARENT_INDEX : current[i];
@@ -654,13 +674,14 @@ function nextTask() {
     return new Promise(resolve => setTimeout(resolve, 0));
 }
 
-function frameCanvas() {
+function frameCanvas({width, height}) {
     const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = FRAME_SIZE;
+    canvas.width = width;
+    canvas.height = height;
     return canvas;
 }
 
-async function decodeImport(file, report) {
+async function decodeImport(file, size, report) {
     if (file.size > 16 * 1024 * 1024) {
         throw new Error('请选择不超过 16 MB 的 GIF 或 PNG。');
     }
@@ -685,16 +706,16 @@ async function decodeImport(file, report) {
     if (!width || !height || width > 2048 || height > 2048) {
         throw new Error(format + ' 每边需在 1～2048 像素内。');
     }
-    const canvas = frameCanvas();
+    const canvas = frameCanvas(size);
     const ctx = canvas.getContext('2d', {alpha: false, willReadFrequently: true});
-    const scale = FRAME_SIZE / Math.max(width, height);
+    const scale = Math.min(size.width / width, size.height / height);
     const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
-    const x = Math.floor((FRAME_SIZE - w) / 2), y = Math.floor((FRAME_SIZE - h) / 2);
+    const x = Math.floor((size.width - w) / 2), y = Math.floor((size.height - h) / 2);
     const readFrame = image => {
         ctx.fillStyle = '#000000';
-        ctx.fillRect(0, 0, FRAME_SIZE, FRAME_SIZE);
+        ctx.fillRect(0, 0, size.width, size.height);
         ctx.drawImage(image, x, y, w, h);
-        return ctx.getImageData(0, 0, FRAME_SIZE, FRAME_SIZE).data;
+        return ctx.getImageData(0, 0, size.width, size.height).data;
     };
 
     if (format === 'PNG') {
@@ -743,17 +764,17 @@ async function decodeImport(file, report) {
     }
 }
 
-async function encodeGif(state, report, clip = imported) {
-    if (clip) return encodeFrames(clip.frames, clip.delays, 0, report);
+async function encodeGif(state, size, report, clip = imported) {
+    if (clip) return encodeFrames(clip.frames, clip.delays, size, 0, report);
     const frameCount = Math.round(state.duration * state.fps);
-    const canvas = frameCanvas();
+    const canvas = frameCanvas(size);
     const ctx = canvas.getContext('2d', {alpha: false, willReadFrequently: true});
     const frames = [];
     const background = Number.parseInt(state.background.slice(1), 16);
 
     for (let i = 0; i < frameCount; i++) {
         drawFrame(canvas, ctx, state, i / state.fps);
-        frames.push(ctx.getImageData(0, 0, FRAME_SIZE, FRAME_SIZE).data);
+        frames.push(ctx.getImageData(0, 0, size.width, size.height).data);
         if (i % 8 === 0) {
             report(Math.round(50 * i / frameCount));
             await nextTask();
@@ -761,11 +782,11 @@ async function encodeGif(state, report, clip = imported) {
     }
 
     const delay = Math.round(100 / state.fps);
-    return encodeFrames(frames, new Array(frameCount).fill(delay), background,
+    return encodeFrames(frames, new Array(frameCount).fill(delay), size, background,
         progress => report(50 + Math.round(progress / 2)));
 }
 
-async function encodeFrames(frames, delays, background, report) {
+async function encodeFrames(frames, delays, {width, height}, background, report) {
     const palette = makePalette(frames, background);
     const cache = new Map([[background, 0]]);
     const bytes = [];
@@ -773,8 +794,8 @@ async function encodeFrames(frames, delays, background, report) {
     const ascii = text => bytes.push(...Array.from(text, ch => ch.charCodeAt(0)));
 
     ascii('GIF89a');
-    word(FRAME_SIZE);
-    word(FRAME_SIZE);
+    word(width);
+    word(height);
     bytes.push(0x80 | 0x70 | (PALETTE_BITS - 1), 0, 0);
     for (let i = 0; i < PALETTE_SIZE; i++) bytes.push(...(palette[i] ?? [0, 0, 0]));
     bytes.push(0x21, 0xff, 11);
@@ -784,7 +805,7 @@ async function encodeFrames(frames, delays, background, report) {
     let previous = null;
     for (let i = 0; i < frames.length; i++) {
         const indices = indexFrame(frames[i], palette, cache);
-        const {x, y, w, h, pixels} = deltaRectangle(indices, previous);
+        const {x, y, w, h, pixels} = deltaRectangle(indices, previous, width, height);
 
         bytes.push(0x21, 0xf9, 4, previous ? 5 : 4);
         word(delays[i]);
@@ -811,11 +832,10 @@ async function encodeFrames(frames, delays, background, report) {
 
 const preview = $('preview');
 const previewContext = preview.getContext('2d', {alpha: false});
-const importCanvas = frameCanvas();
-const importContext = importCanvas.getContext('2d');
 const controls = Object.create(null);
 let state = {...DEFAULTS};
 let imported = null;
+let importedFile = null;
 let templateName = '';
 let busy = false;
 let playing = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -833,9 +853,7 @@ function updatePreview(now) {
     if (imported) {
         const index = imported.ends.findIndex(end => end > position);
         const pixels = imported.frames[index === -1 ? imported.frames.length - 1 : index];
-        importContext.putImageData(new ImageData(pixels, FRAME_SIZE, FRAME_SIZE), 0, 0);
-        previewContext.resetTransform();
-        previewContext.drawImage(importCanvas, 0, 0, preview.width, preview.height);
+        previewContext.putImageData(new ImageData(pixels, preview.width, preview.height), 0, 0);
     } else {
         const frame = Math.floor(position * state.fps) / state.fps;
         drawFrame(preview, previewContext, state, frame);
@@ -861,7 +879,7 @@ function setUsbStatus(text, error = false) {
 
 function setBusy(value) {
     busy = value;
-    for (const id of ['download', 'import-image', 'template-mode', 'usb-refresh', 'usb-device', 'usb-target']) {
+    for (const id of ['screen', 'download', 'import-image', 'template-mode', 'open-settings', 'usb-refresh', 'usb-device', 'usb-target']) {
         $(id).disabled = busy;
     }
     updateUsbButtons();
@@ -871,6 +889,23 @@ function updateUsbButtons() {
     const enabled = !busy && Boolean($('usb-device').value);
     $('usb-flash').disabled = !enabled;
     $('usb-restore').disabled = !enabled;
+}
+
+function applyScreen() {
+    const {width, height, round} = selectedScreen();
+    preview.width = width;
+    preview.height = height;
+    $('round').checked = round;
+    preview.classList.toggle('round', round);
+    $('round').disabled = width !== height;
+    redraw();
+}
+
+function updateImportSummary() {
+    const {width, height} = selectedScreen();
+    const details = imported.format === 'PNG' ? '静态画面 · 单帧 GIF' :
+        `${imported.frames.length} 帧 · ${imported.duration.toFixed(2)} 秒 · 循环播放`;
+    $('import-summary').textContent = `${imported.width} × ${imported.height} → ${width} × ${height} · ${details}`;
 }
 
 function showMode() {
@@ -983,6 +1018,30 @@ function downloadBlob(blob, filename) {
     setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
+let currentScreen = DEFAULT_SCREEN;
+$('screen').addEventListener('change', async event => {
+    const select = event.target;
+    if (!importedFile) {
+        currentScreen = select.value;
+        applyScreen();
+        return;
+    }
+    setBusy(true);
+    try {
+        imported = await decodeImport(importedFile, selectedScreen(), progress =>
+            setStatus('正在转换 GIF… ' + progress + '%'));
+        currentScreen = select.value;
+        applyScreen();
+        updateImportSummary();
+        setStatus('已按所选屏幕转换。');
+    } catch (error) {
+        select.value = currentScreen;
+        setStatus('无法转换。' + error.message, true);
+    } finally {
+        setBusy(false);
+    }
+});
+
 $('import-image').addEventListener('click', () => $('image-file').click());
 $('image-file').addEventListener('change', async event => {
     const input = event.target;
@@ -992,16 +1051,16 @@ $('image-file').addEventListener('change', async event => {
     setBusy(true);
     setStatus('正在读取图片…');
     try {
-        const clip = await decodeImport(file, progress => setStatus('正在读取 GIF… ' + progress + '%'));
+        const clip = await decodeImport(file, selectedScreen(), progress =>
+            setStatus('正在读取 GIF… ' + progress + '%'));
+        importedFile = file;
         if (!imported) templateName = $('filename').value;
         imported = clip;
         const name = filenameStem(file.name);
         $('filename').value = name;
         const matchingTarget = name.replace(/^cat_eye_/, '');
         if (Object.hasOwn(PRESETS, matchingTarget)) $('usb-target').value = matchingTarget;
-        const details = clip.format === 'PNG' ? '静态画面 · 单帧 GIF' :
-            `${clip.frames.length} 帧 · ${clip.duration.toFixed(2)} 秒 · 循环播放`;
-        $('import-summary').textContent = `${clip.width} × ${clip.height} → 160 × 160 · ${details}`;
+        updateImportSummary();
         showMode();
         setStatus(clip.format + ' 已导入，可预览或下载 GIF。');
     } catch (error) {
@@ -1013,6 +1072,7 @@ $('image-file').addEventListener('change', async event => {
 
 $('template-mode').addEventListener('click', () => {
     imported = null;
+    importedFile = null;
     $('filename').value = templateName || 'cat_eye_' + $('preset').value;
     $('usb-target').value = $('preset').value;
     showMode();
@@ -1024,7 +1084,8 @@ $('download').addEventListener('click', async () => {
     const name = filenameStem($('filename').value) + '.gif';
     setBusy(true);
     try {
-        const gif = await encodeGif({...state}, progress => setStatus('正在生成 GIF… ' + progress + '%'));
+        const gif = await encodeGif({...state}, selectedScreen(), progress =>
+            setStatus('正在生成 GIF… ' + progress + '%'));
         downloadBlob(gif, name);
         setStatus(name + ' · ' + (gif.size / 1024).toFixed(1) + ' KB');
     } catch (error) {
@@ -1101,8 +1162,16 @@ async function usbJob(restore) {
     const query = new URLSearchParams({serial: selector.value, target});
     setBusy(true);
     try {
-        const body = restore ? undefined : await encodeGif({...state}, progress =>
-            setUsbStatus('正在生成 GIF… ' + progress + '%'));
+        let body;
+        if (!restore) {
+            const usbSize = SCREENS[DEFAULT_SCREEN];
+            const clip = importedFile && selectedScreen() !== usbSize
+                ? await decodeImport(importedFile, usbSize, progress =>
+                    setUsbStatus('正在转换为设备兼容 GIF… ' + progress + '%'))
+                : imported;
+            body = await encodeGif({...state}, usbSize, progress =>
+                setUsbStatus('正在生成设备兼容 GIF… ' + progress + '%'), clip);
+        }
         const {id} = await usbRequest('/api/' + (restore ? 'restore' : 'flash') + '?' + query, {
             method: 'POST', body,
         });
@@ -1127,7 +1196,7 @@ $('usb-restore').addEventListener('click', () => usbJob(true));
 
 $('save-settings').addEventListener('click', () => {
     const name = filenameStem($('filename').value);
-    const data = {format: SETTINGS_FORMAT, version: 1, preset: $('preset').value, name, state};
+    const data = {format: SETTINGS_FORMAT, version: 1, preset: $('preset').value, name, screen: currentScreen, state};
     downloadBlob(new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'}), name + '.json');
     setStatus('已导出可再次编辑的参数。');
 });
@@ -1136,7 +1205,8 @@ $('settings-file').addEventListener('change', async event => {
     const input = event.target;
     const file = input.files[0];
     input.value = '';
-    if (!file) return;
+    if (!file || busy) return;
+    setBusy(true);
     try {
         if (file.size > 32768) throw new Error('Setting file too large');
         const data = JSON.parse(await file.text());
@@ -1162,6 +1232,11 @@ $('settings-file').addEventListener('change', async event => {
             }
             loaded[key] = value;
         }
+        const screen = data.screen ?? DEFAULT_SCREEN;
+        if (!Object.hasOwn(SCREENS, screen)) throw new Error('Invalid screen');
+        currentScreen = screen;
+        $('screen').value = screen;
+        applyScreen();
         state = loaded;
         $('preset').value = data.preset;
         $('usb-target').value = data.preset;
@@ -1173,9 +1248,12 @@ $('settings-file').addEventListener('change', async event => {
     } catch (error) {
         console.warn(error);
         setStatus('无法读取参数，请选择由本工具保存的 JSON 文件。', true);
+    } finally {
+        setBusy(false);
     }
 });
 
+applyScreen();
 updateControls();
 if (window.oneGDesktopBridge) {
     $('usb-controls').hidden = false;

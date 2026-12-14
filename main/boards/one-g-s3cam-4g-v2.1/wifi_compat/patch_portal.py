@@ -4,7 +4,6 @@ import argparse
 from pathlib import Path
 
 DEFAULT_TX_POWER = 18 * 4  # ESP-IDF uses units of 0.25 dBm.
-PROVISIONING_CHANNEL = 2
 
 
 def replace_once(source, old, new):
@@ -119,7 +118,7 @@ def patch(source):
                           "    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));")
     source = replace_once(source, "    wifi_config.ap.max_connection = 4;",
                           "    wifi_config.ap.max_connection = 4;\n"
-                          f"    wifi_config.ap.channel = {PROVISIONING_CHANNEL};")
+                          "    wifi_config.ap.channel = PickProvisioningChannel();")
     source = replace_once(source, "    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &wifi_config));",
                           """    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &wifi_config));
     ESP_ERROR_CHECK(esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW_HT20));
@@ -127,8 +126,14 @@ def patch(source):
     source = replace_once(source, '    ESP_LOGI(TAG, "Access Point started with SSID %s", ssid.c_str());',
                           '''    uint8_t primary = 0;
     wifi_second_chan_t secondary{};
-    esp_wifi_get_channel(&primary, &secondary);
-    ESP_LOGI(TAG, "Provisioning AP %s started on channel %u", ssid.c_str(), static_cast<unsigned>(primary));''')
+    const auto channel_err = esp_wifi_get_channel(&primary, &secondary);
+    if (channel_err == ESP_OK) {
+        ESP_LOGI(TAG, "Provisioning AP %s started on channel %u (selected %u)", ssid.c_str(),
+                 static_cast<unsigned>(primary), static_cast<unsigned>(wifi_config.ap.channel));
+    } else {
+        ESP_LOGW(TAG, "Provisioning AP %s selected channel %u, readback failed: %s", ssid.c_str(),
+                 static_cast<unsigned>(wifi_config.ap.channel), esp_err_to_name(channel_err));
+    }''')
     source = replace_once(source, "    if (event_id == WIFI_EVENT_AP_STACONNECTED) {",
                           '''    if (event_id == WIFI_EVENT_AP_START) {
         ESP_LOGI(TAG, "SoftAP start event received");
