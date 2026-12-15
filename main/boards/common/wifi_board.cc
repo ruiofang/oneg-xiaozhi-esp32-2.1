@@ -90,7 +90,12 @@ void WifiBoard::EnterWifiConfigMode() {
     
     // Wait forever until reset after configuration
     while (true) {
+#if defined(CONFIG_BOARD_TYPE_ONE_G_S3CAM_4G_V2_1) && !CONFIG_USE_ACOUSTIC_WIFI_PROVISIONING
+        vTaskDelay(pdMS_TO_TICKS(5000));
+        CheckOneGProvisioningAp();
+#else
         vTaskDelay(pdMS_TO_TICKS(10000));
+#endif
     }
 }
 

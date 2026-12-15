@@ -1,5 +1,6 @@
 // Included by the board-specific wifi_configuration_ap.cc.
 #include <esp_random.h>
+#include <esp_system.h>
 #include <freertos/task.h>
 #include <algorithm>
 #include <array>
@@ -31,7 +32,7 @@ std::atomic<int> provisioning_disconnect_reason{0};
 std::atomic<bool> provisioning_retrying{false};
 // Scan state is protected by WifiConfigurationAp::mutex_.
 bool provisioning_initial_scan_pending = false;
-bool provisioning_scanning = false;
+std::atomic<bool> provisioning_scanning{false};
 bool provisioning_scan_failed = false;
 
 // Pick once at SoftAP startup, before the portal begins serving clients.
@@ -390,3 +391,5 @@ bool OneGProvisioningFailed() {
     const std::lock_guard<std::mutex> lock(provisioning_mutex);
     return provisioning_phase == ProvisioningPhase::Failed;
 }
+
+#include "ap_health.inc"

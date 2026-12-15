@@ -38,8 +38,18 @@ def patch(source):
 
 ''')
     source = replace_once(source, "    }\n}\n\nvoid WifiConfigurationAp::StartWebServer()",
-                          "    }\n    ESP_ERROR_CHECK(esp_wifi_set_max_tx_power(max_tx_power_));\n"
-                          "}\n\nvoid WifiConfigurationAp::StartWebServer()")
+                          '''    }
+    if (max_tx_power_ < 8 || max_tx_power_ > 84) {
+        ESP_LOGW(TAG, "Invalid saved TX limit %d, using board default", max_tx_power_);
+        max_tx_power_ = ''' + str(DEFAULT_TX_POWER) + ''';
+    }
+    BeginApRadio(wifi_config, max_tx_power_);
+}
+
+void WifiConfigurationAp::StartWebServer()''')
+    source = replace_once(source, '                err = nvs_set_i8(nvs, "max_tx_power", this_->max_tx_power_);',
+                          '''                radio.power.store(this_->max_tx_power_);
+                err = nvs_set_i8(nvs, "max_tx_power", this_->max_tx_power_);''')
     source = replace_block(source, "        // 读取OTA URL", "        // 读取WiFi功率",
                            '''        size_t ota_url_size = 0;
         ota_url_.clear();
@@ -93,7 +103,8 @@ def patch(source):
             nvs_close(nvs);
             cJSON_Delete(json);''')
     source = replace_block(source, "    StartAccessPoint();", "std::string WifiConfigurationAp::GetSsid()",
-                           '''    StartAccessPoint();
+                           '''    WaitForApPower();
+    StartAccessPoint();
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         ap_records_.clear();
@@ -113,33 +124,22 @@ def patch(source):
 }
 
 ''')
-    source = replace_once(source, "    ESP_ERROR_CHECK(esp_wifi_init(&cfg));",
-                          "    ESP_ERROR_CHECK(esp_wifi_init(&cfg));\n"
-                          "    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));")
+    # This S3 board derives the AP SSID from esp_read_mac without the driver.
+    source = replace_block(source, "    // Initialize the WiFi stack in Access Point mode", "    // Get the SSID", "")
     source = replace_once(source, "    wifi_config.ap.max_connection = 4;",
                           "    wifi_config.ap.max_connection = 4;\n"
                           "    wifi_config.ap.channel = PickProvisioningChannel();")
-    source = replace_once(source, "    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &wifi_config));",
-                          """    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &wifi_config));
-    ESP_ERROR_CHECK(esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW_HT20));
-    ESP_ERROR_CHECK(esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20));""")
-    source = replace_once(source, '    ESP_LOGI(TAG, "Access Point started with SSID %s", ssid.c_str());',
-                          '''    uint8_t primary = 0;
-    wifi_second_chan_t secondary{};
-    const auto channel_err = esp_wifi_get_channel(&primary, &secondary);
-    if (channel_err == ESP_OK) {
-        ESP_LOGI(TAG, "Provisioning AP %s started on channel %u (selected %u)", ssid.c_str(),
-                 static_cast<unsigned>(primary), static_cast<unsigned>(wifi_config.ap.channel));
-    } else {
-        ESP_LOGW(TAG, "Provisioning AP %s selected channel %u, readback failed: %s", ssid.c_str(),
-                 static_cast<unsigned>(wifi_config.ap.channel), esp_err_to_name(channel_err));
-    }''')
+    # Apply the saved power limit on every radio start, including recovery.
+    source = replace_block(source, "    // Start the WiFi Access Point", "    // 加载高级配置", "")
     source = replace_once(source, "    if (event_id == WIFI_EVENT_AP_STACONNECTED) {",
                           '''    if (event_id == WIFI_EVENT_AP_START) {
+        radio.up.store(true);
         ESP_LOGI(TAG, "SoftAP start event received");
     } else if (event_id == WIFI_EVENT_AP_STOP) {
+        radio.up.store(false);
         ESP_LOGW(TAG, "SoftAP stop event received");
-    } else if (event_id == WIFI_EVENT_AP_STACONNECTED) {''')
+    } else if (event_id == WIFI_EVENT_AP_STACONNECTED) {
+        radio.client_seen.store(true);''')
     source = replace_once(source, "    ap_netif_ = esp_netif_create_default_wifi_ap();",
                           "    ap_netif_ = esp_netif_create_default_wifi_ap();\n"
                           "    provisioning_sta_netif = esp_netif_create_default_wifi_sta();\n"
@@ -424,6 +424,10 @@ def patch(source):
                     provisioning_scan_failed = false;
                 }
             }
+        }
+        if (provisioning_scanning) {
+            ESP_LOGI(TAG, "Portal scan status=%u failed=%d APs=%u", static_cast<unsigned>(event->status),
+                     provisioning_scan_failed, static_cast<unsigned>(self->ap_records_.size()));
         }
         esp_wifi_clear_ap_list();
         provisioning_scanning = false;''')

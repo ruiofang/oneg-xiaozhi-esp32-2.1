@@ -22,6 +22,12 @@ constexpr uint8_t Encode(Config config) {
 }
 
 constexpr Config Decode(uint8_t value, Config fallback) {
+    // Retired panel IDs share the normal layout and UART bits.
+    // Fall back to the build's panel without switching the attached module.
+    const int saved_panel = value & ~0x0c;
+    if (saved_panel == 0x10 || saved_panel == 0x11) {
+        return {fallback.panel, (value & 4) != 0, (value & 8) != 0};
+    }
     return value <= 15 ? Config{
         static_cast<Panel>(value & 3), (value & 4) != 0, (value & 8) != 0
     } : fallback;
