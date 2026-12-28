@@ -19,11 +19,18 @@ def replace_block(source, start, end, updated):
 
 
 def patch(source):
+    # Keep the production AP health/scan diagnostics when the rest of this
+    # firmware is built at WARN to fit both control transports in the OTA slot.
+    source = '''#include "sdkconfig.h"
+#ifdef CONFIG_LOG_DEFAULT_LEVEL_WARN
+#define LOG_LOCAL_LEVEL ESP_LOG_INFO
+#endif
+''' + source
     source = replace_once(source, "#define WIFI_FAIL_BIT      BIT1",
                           "#define WIFI_FAIL_BIT      BIT1\n"
                           "#define WIFI_ASSOCIATED_BIT BIT2")
     source = replace_once(source, "    config.max_uri_handlers = 24;",
-                          "    config.max_uri_handlers = 34;\n    config.stack_size = 8192;\n"
+                          "    config.max_uri_handlers = 36;\n    config.stack_size = 8192;\n"
                           "    config.lru_purge_enable = true;")
     source = replace_once(source, '#include "ssid_manager.h"', '#include "ssid_manager.h"\n#include "provisioning.inc"')
     source = replace_once(source, '_binary_wifi_configuration_html_start', '_binary_one_g_provisioning_html_start')
@@ -103,7 +110,11 @@ void WifiConfigurationAp::StartWebServer()''')
             nvs_close(nvs);
             cJSON_Delete(json);''')
     source = replace_block(source, "    StartAccessPoint();", "std::string WifiConfigurationAp::GetSsid()",
-                           '''    WaitForApPower();
+                           '''#ifdef CONFIG_LOG_DEFAULT_LEVEL_WARN
+    esp_log_level_set(kApTag, ESP_LOG_INFO);
+    esp_log_level_set(TAG, ESP_LOG_INFO);
+#endif
+    WaitForApPower();
     StartAccessPoint();
     {
         const std::lock_guard<std::mutex> lock(mutex_);

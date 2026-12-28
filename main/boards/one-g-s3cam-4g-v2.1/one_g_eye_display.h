@@ -122,7 +122,6 @@ private:
     bool relaxed_ = false;
     int blink_count_ = 0;
     bool single_eye_ = false;
-    bool persistent_message_active_ = false;
     bool activation_message_active_ = false;
 };
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Linux build and USB ISP commands for the STC32G12K128 servo board."""
+"""Linux build and Linux/Windows USB ISP commands for the STC32G12K128 servo board."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -23,6 +24,7 @@ CONTROL_KEY = b"\x5a\xa5"
 REPORT_SIZE = 64
 FLASH_BLOCK_SIZE = 64
 DEFAULT_HEX = PROJECT / "build" / "native" / "servo_pwm.hex"
+APP = "ONE-G-STC32G12K128"
 USB_SYSFS = Path("/sys/bus/usb/devices")
 TTY_SYSFS = Path("/sys/class/tty")
 HIDRAW_SYSFS = Path("/sys/class/hidraw")
@@ -213,6 +215,9 @@ class UsbIsp:
         if path not in paths:
             raise ValueError(f"{path} 不是枚举到的 STC USB Writer")
         self.path = path
+        if os.name == "nt":
+            from windows_usb import writer_report_size
+            self.report_size = writer_report_size(path)
         self.handle = hid.device()
         try:
             self.handle.open_path(paths[path])
@@ -234,6 +239,9 @@ class UsbIsp:
 
     def send(self, payload):
         frame = make_packet(payload)
+        if os.name == "nt":
+            from windows_usb import write_reports
+            return write_reports(self.handle, frame, self.report_size)
         if self.handle.write(frame) != len(frame):
             raise ValueError("HID 发送不完整")
 
@@ -260,7 +268,7 @@ class UsbIsp:
     def probe(self):
         return int.from_bytes(self.read_info()[1:5], "big")
 
-    def flash(self, code):
+    def flash(self, code, progress=None):
         info = self.read_info()
         clock = int.from_bytes(info[1:5], "big")
         options = None
@@ -280,6 +288,8 @@ class UsbIsp:
                     raise ValueError(f"写入应答错误：{reply.hex(' ')}")
             except (OSError, ValueError) as exc:
                 raise ValueError(f"写入 0x{CODE_BASE + offset:06X} 失败：{exc}") from exc
+            if progress:
+                progress(min(len(code), offset + FLASH_BLOCK_SIZE), len(code))
         if options is not None:
             print("设置 24 MHz IRC…", flush=True)
             reply = self.exchange(options)
@@ -342,6 +352,67 @@ def flash_loop(code, path, wait_timeout):
         print(f"循环烧录结束，写入完成 {completed} 次，失败 {failed} 次。", flush=True)
 
 
+def identify_code(code):
+    match = re.search(rb'"app":"ONE-G-STC32G12K128","build":"([a-zA-Z0-9._-]{1,32})"', code)
+    return match[1].decode() if match else ""
+
+
+def cdc_ports():
+    if os.name == "nt":
+        from windows_usb import cdc_ports as windows_ports
+        return windows_ports(CDC_USB_ID)
+    result = {}
+    for tty in TTY_SYSFS.glob("ttyACM[0-9]*"):
+        parent = usb_parent(tty / "device")
+        if parent is not None and read_usb_id(parent) == CDC_USB_ID:
+            result["/dev/" + tty.name] = parent
+    return result
+
+
+def query_application(port):
+    try:
+        import serial
+    except ImportError as exc:
+        raise ValueError("确认应用需要 PySerial（Ubuntu 包 python3-serial）") from exc
+    request_id = time.monotonic_ns() % 65536
+    with serial.Serial(port, 115200, timeout=0.35, write_timeout=1, exclusive=True) as device:
+        device.reset_input_buffer()
+        device.write((json.dumps({"id": request_id, "cmd": "info"}) + "\n").encode("ascii"))
+        line = device.read_until(b"\n", 128)
+    try:
+        reply = json.loads(line)
+    except (ValueError, UnicodeError):
+        return ""
+    if (isinstance(reply, dict) and type(reply.get("id")) is int and reply["id"] == request_id
+            and reply.get("ok") is True and reply.get("app") == APP and isinstance(reply.get("build"), str)
+            and re.fullmatch(r"[a-zA-Z0-9._-]{1,32}", reply["build"])):
+        return reply["build"]
+    return ""
+
+
+def check_restart(location, expected, timeout=12, *, ports=None, identify=None):
+    if not location:
+        return False, "无 USB 位置，无法确认应用。请刷新后读取设备"
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        time.sleep(0.35)
+        try:
+            devices = (ports or cdc_ports)()
+            matches = [port for port, path in devices.items() if path == location]
+            if len(matches) != 1:
+                continue
+            build = (identify or query_application)(matches[0])
+        except OSError:
+            continue
+        if build:
+            if not expected:
+                return False, f"{matches[0]} 正在运行 {build}，所选文件没有可比对的版本标识"
+            if build != expected:
+                return False, f"运行版本为 {build}，与预期 {expected} 不符"
+            return True, f"{matches[0]} 已重启并确认应用版本 {build}"
+    return False, "应用未确认。请松开 SW1，检查 USB 连接并重新读取版本"
+
+
 def cdc_isp(port):
     try:
         import serial
@@ -356,6 +427,9 @@ def cdc_isp(port):
 
 
 def cdc_writer_devices(port, hid, timeout=8):
+    if os.name == "nt":
+        from windows_usb import wait_for_writer
+        return wait_for_writer(port, hid, timeout)
     tty = Path(port).resolve().name
     target = usb_parent(TTY_SYSFS / tty / "device")
     if not re.fullmatch(r"ttyACM[0-9]+", tty) or target is None or read_usb_id(target) != CDC_USB_ID:
@@ -396,6 +470,8 @@ def main():
         "SDCC", os.fspath(LOCAL_SDCC) if LOCAL_SDCC.is_file() else "sdcc",
     ))
     compiler.add_argument("-o", "--output", type=Path, default=DEFAULT_HEX)
+    status = commands.add_parser("status", help="通过 STC CDC 只读查询运行版本，不会进入 ISP")
+    status.add_argument("--port", help="默认自动选择唯一的 STC 虚拟串口")
     probe = commands.add_parser("probe", help="读取 USB Writer 芯片型号及 IRC")
     add_usb_target_options(probe)
     flash = commands.add_parser("flash", help="通过 USB Writer 擦除程序区、写入 HEX")
@@ -415,6 +491,17 @@ def main():
     try:
         if args.command == "build":
             build(args.sdcc, args.output, load_image)
+        elif args.command == "status":
+            devices = cdc_ports()
+            port = args.port or (next(iter(devices)) if len(devices) == 1 else None)
+            if port not in devices:
+                raise ValueError("请用 --port 选择 STC CDC 串口，可用设备 " + (", ".join(devices) or "无"))
+            version = query_application(port)
+            if not version:
+                raise ValueError("未收到 STC 应用版本，请检查串口，旧版可能不支持 info")
+            print(f"{port}  {APP}  {version}")
+            if version == "20261228-car1":
+                print("此版本存在接口模式和灯光写入问题，请升级到 car2 或更新版。")
         elif args.command == "boot":
             cdc_isp(args.port)
         elif args.command == "probe":
@@ -428,8 +515,21 @@ def main():
                 flash_loop(code, args.path, args.wait_timeout)
             else:
                 timeout = WRITER_WAIT_SECONDS if args.wait_timeout is None else args.wait_timeout
+                expected = identify_code(code)
                 with UsbIsp(args.path, port=args.port, wait_timeout=timeout) as isp:
+                    if os.name == "nt":
+                        from windows_usb import usb_location
+                        location = usb_location(isp.path, USB_ID)
+                    else:
+                        location = hid_usb_device(isp.path)
                     isp.flash(code)
+                if expected:
+                    confirmed, message = check_restart(location, expected)
+                    if not confirmed:
+                        raise ValueError(f"写入完成，{message}")
+                    print(message)
+                else:
+                    print("HEX 无可比对的 ONE-G 版本标识，应用未确认。")
     except KeyboardInterrupt:
         print("已取消下载操作。", file=sys.stderr)
         sys.exit(130)

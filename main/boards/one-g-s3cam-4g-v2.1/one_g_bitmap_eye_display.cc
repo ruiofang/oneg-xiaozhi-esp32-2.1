@@ -4,6 +4,7 @@
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_panel_io.h>
 #include <esp_random.h>
+#include <wifi_station.h>
 #include <cstdlib>
 #include <cstring>
 
@@ -175,37 +176,56 @@ void OneGBitmapEyeDisplay::SetPreviewImage(std::unique_ptr<LvglImage> image) {
     }
 }
 
+#if LV_USE_CANVAS
+std::unique_ptr<LvglImage> OneGBitmapEyeDisplay::TextImage(
+        const char* text, const lv_font_t* font, int width, int height) {
+    DisplayLockGuard lock(this);
+    const int stride = lv_draw_buf_width_to_stride(width, LV_COLOR_FORMAT_RGB565);
+    const size_t bytes = stride * height;
+    auto* pixels = heap_caps_aligned_alloc(LV_DRAW_BUF_ALIGN, bytes, MALLOC_CAP_8BIT);
+    if (!pixels) {
+        ESP_LOGE(TAG, "Cannot allocate text pixels");
+        return nullptr;
+    }
+    auto* canvas = lv_canvas_create(lv_display_get_screen_active(display_));
+    lv_obj_add_flag(canvas, LV_OBJ_FLAG_HIDDEN);
+    lv_canvas_set_buffer(canvas, pixels, width, height, LV_COLOR_FORMAT_RGB565);
+    lv_canvas_fill_bg(canvas, lv_color_black(), LV_OPA_COVER);
+    lv_layer_t layer;
+    lv_canvas_init_layer(canvas, &layer);
+    lv_draw_label_dsc_t label;
+    lv_draw_label_dsc_init(&label);
+    label.text = text;
+    label.color = lv_color_white();
+    label.font = font;
+    label.align = LV_TEXT_ALIGN_CENTER;
+    const lv_area_t area{0, 8, width - 1, height - 1};
+    lv_draw_label(&layer, &label, &area);
+    lv_canvas_finish_layer(canvas, &layer);
+    lv_obj_delete(canvas);
+    return std::make_unique<LvglAllocatedImage>(pixels, bytes, width, height, stride, LV_COLOR_FORMAT_RGB565);
+}
+#endif
+
+void OneGBitmapEyeDisplay::ShowWifiAddress(const char* address) {
+#if LV_USE_CANVAS
+    // The bitmap eye owns SPI and disables LVGL flushes. Rasterize once,
+    // then hand the strip to the same task that renders the eye.
+    const auto* font = WifiAddressFont();
+    auto image = TextImage(address, font, std::min(width_, height_), lv_font_get_line_height(font) + 16);
+    if (!image) return;
+    std::lock_guard<std::mutex> lock(photo_mutex_);
+    pending_wifi_strip_ = std::move(image);
+    wifi_until_us_ = esp_timer_get_time() + kWifiAddressMs * 1000LL;
+#endif
+}
+
 void OneGBitmapEyeDisplay::SetBootPrompt(const char* text) {
 #if LV_USE_CANVAS
     std::unique_ptr<LvglImage> image;
     if (text) {
-        DisplayLockGuard lock(this);
-        const int width = width_ - 20;
-        const int height = 68;
-        const int stride = lv_draw_buf_width_to_stride(width, LV_COLOR_FORMAT_RGB565);
-        const size_t bytes = stride * height;
-        auto* pixels = heap_caps_aligned_alloc(LV_DRAW_BUF_ALIGN, bytes, MALLOC_CAP_8BIT);
-        if (!pixels) {
-            ESP_LOGE(TAG, "Cannot allocate BOOT prompt pixels");
-            return;
-        }
-        auto* canvas = lv_canvas_create(lv_display_get_screen_active(display_));
-        lv_obj_add_flag(canvas, LV_OBJ_FLAG_HIDDEN);
-        lv_canvas_set_buffer(canvas, pixels, width, height, LV_COLOR_FORMAT_RGB565);
-        lv_canvas_fill_bg(canvas, lv_color_black(), LV_OPA_COVER);
-        lv_layer_t layer;
-        lv_canvas_init_layer(canvas, &layer);
-        lv_draw_label_dsc_t label;
-        lv_draw_label_dsc_init(&label);
-        label.text = text;
-        label.color = lv_color_white();
-        label.font = &one_g_boot_prompt_font;
-        label.align = LV_TEXT_ALIGN_CENTER;
-        const lv_area_t area{0, 8, width - 1, height - 1};
-        lv_draw_label(&layer, &label, &area);
-        lv_canvas_finish_layer(canvas, &layer);
-        lv_obj_delete(canvas);
-        image = std::make_unique<LvglAllocatedImage>(pixels, bytes, width, height, stride, LV_COLOR_FORMAT_RGB565);
+        image = TextImage(text, &one_g_boot_prompt_font, width_ - 20, 68);
+        if (!image) return;
     }
     std::lock_guard<std::mutex> lock(photo_mutex_);
     boot_prompt_active_ = image != nullptr;
@@ -217,6 +237,11 @@ void OneGBitmapEyeDisplay::SetBootPrompt(const char* text) {
 
 bool OneGBitmapEyeDisplay::RenderPhotoPreview() {
     std::lock_guard<std::mutex> lock(photo_mutex_);
+    if (pending_wifi_strip_) wifi_strip_ = std::move(pending_wifi_strip_);
+    if (wifi_strip_ && (esp_timer_get_time() >= wifi_until_us_ ||
+                        !WifiStation::GetInstance().IsConnected())) {
+        wifi_strip_.reset();
+    }
     if (boot_prompt_active_) {
         if (pending_boot_prompt_) {
             boot_prompt_active_ = DrawCenteredImage(pending_boot_prompt_->image_dsc());
@@ -316,6 +341,7 @@ void OneGBitmapEyeDisplay::DrawEye(
     if (!line_buf_[0] || !line_buf_[1]) return;
 
     const int side = std::min(width_, height_);
+    const auto* strip = wifi_strip_ ? wifi_strip_->image_dsc() : nullptr;
     const int x = panel_offset_x_ + (width_ - side) / 2;
     const int y = panel_offset_y_ + (height_ - side) / 2;
     // 当前支持的面板短边最大为 240 像素。
@@ -333,6 +359,14 @@ void OneGBitmapEyeDisplay::DrawEye(
         const int linesToProcess = std::min(EYE_LINES_PER_BATCH, side - screenY);
 
         for (int line = 0; line < linesToProcess; ++line) {
+            const int row = screenY + line - (side / 8 + 6);
+            if (strip && row >= 0 && row < strip->header.h) {
+                const auto* src = strip->data + row * strip->header.stride;
+                for (int col = 0; col < side; ++col) {
+                    currentBuf[line * side + col] = (src[2 * col] << 8) | src[2 * col + 1];
+                }
+                continue;
+            }
             const int source_y = (screenY + line) * SCREEN_HEIGHT / side;
             const int texture_y = scleraY + source_y;
 #ifndef EYE_DIRECT_TEXTURE

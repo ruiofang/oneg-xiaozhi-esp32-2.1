@@ -59,7 +59,6 @@ private:
     std::string asset_prefix_;
     int source_size_ = 160;
     bool chat_text_enabled_ = true;
-    bool persistent_message_active_ = false;
     bool activation_message_active_ = false;
 };
 

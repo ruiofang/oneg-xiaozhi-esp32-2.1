@@ -28,7 +28,10 @@ ASSETS_OFFSET, ASSETS_CAPACITY, _ = FLASH_LAYOUT["assets"]
 TABLE_OFFSET, TABLE_CAPACITY, _ = FLASH_LAYOUT["partition-table"]
 HEADER = struct.Struct("<III")
 ENTRY = struct.Struct("<32sIIHH")
-GIF_SIZE = 160
+# V2.1 scales the GIF by min(LCD width, LCD height) / 160. The long side
+# of the ST7789 thus needs round(320 / 1.5) = 213 pixels in the asset.
+GIF_SIZES = {(160, 160), (213, 160), (160, 213)}
+LAYOUT_MARKERS = {"single": b"1", "dual": b"0"}  # one eye per panel vs two on a single panel
 FLASH_BAUD = 460800
 DEFAULT_BACKUP_DIR = Path.home() / ".local/state/one-g-eye-gif/backups"
 LEGACY_BACKUP_DIR = Path.home() / ".local/state/ruio-eye-gif/backups"
@@ -88,8 +91,9 @@ def validate_gif(data):
     # through the browser decoder and encoder before they reach this function.
     if len(data) < 13 or data[:6] != b"GIF89a":
         raise ValueError("请先通过编辑器转换 GIF。")
-    if struct.unpack_from("<HH", data, 6) != (GIF_SIZE, GIF_SIZE) or not data[10] & 0x80:
-        raise ValueError("设备表情需要带全局调色板的 160×160 GIF。")
+    canvas_width, canvas_height = struct.unpack_from("<HH", data, 6)
+    if (canvas_width, canvas_height) not in GIF_SIZES or not data[10] & 0x80:
+        raise ValueError("请使用编辑器生成带全局调色板的 160×160、213×160 或 160×213 设备 GIF。")
     cursor = 13 + 3 * (2 << (data[10] & 7))
     frames = 0
 
@@ -115,7 +119,7 @@ def validate_gif(data):
         elif tag == 0x2c and cursor + 10 < len(data):
             x, y, width, height = struct.unpack_from("<HHHH", data, cursor)
             flags, lzw_bits = data[cursor + 8:cursor + 10]
-            if not width or not height or x + width > GIF_SIZE or y + height > GIF_SIZE or (
+            if not width or not height or x + width > canvas_width or y + height > canvas_height or (
                 flags or not 2 <= lzw_bits <= 8
             ):
                 raise ValueError("GIF 帧位置或像素格式无效。")
@@ -126,12 +130,28 @@ def validate_gif(data):
     raise ValueError("GIF 结构不完整或包含设备不支持的数据块。")
 
 
-def replace_expression(image, target, gif):
+def expression_prefix(assets, layout):
+    # The primary layout depends on the asset build. It is not necessarily
+    # the layout the user selected in the provisioning portal.
+    if not layout:
+        return b"cat_eye_"  # Clients predating selectable layouts.
+    if layout not in LAYOUT_MARKERS:
+        raise ValueError("屏幕数量无效。")
+    marker = assets.get(b"cat_eye_layout.txt")
+    if marker is None and b"alt_cat_eye_neutral.gif" not in assets:
+        return b"cat_eye_"  # Legacy assets contain only one bank.
+    if marker is None or marker.data not in LAYOUT_MARKERS.values():
+        raise ValueError("无法识别设备的猫眼布局标记，请检查资源包。")
+    return b"cat_eye_" if marker.data == LAYOUT_MARKERS[layout] else b"alt_cat_eye_"
+
+
+def replace_expression(image, target, gif, layout=""):
     validate_gif(gif)
     assets = unpack_assets(image)
-    name = ("cat_eye_" + target + ".gif").encode("ascii")
-    if b"cat_eye_neutral.gif" not in assets or name not in assets:
-        raise ValueError("设备中没有对应的猫眼 GIF。请先烧录 V2.1 的 GIF 动态猫眼固件和资源包。")
+    prefix = expression_prefix(assets, layout)
+    name = prefix + target.encode("ascii") + b".gif"
+    if prefix + b"neutral.gif" not in assets or name not in assets:
+        raise ValueError("所选布局中没有对应的猫眼 GIF。请检查设备屏幕数量和 V2.1 动态猫眼资源包。")
     previous = assets[name]
     assets[name] = Asset(name, gif, previous.width, previous.height)
     return pack_assets(assets)
@@ -207,7 +227,7 @@ def asset_manifest(image):
     return index
 
 
-def run_usb_action(device, action, target, data, backup_dir, report):
+def run_usb_action(device, action, target, data, backup_dir, report, layout=""):
     import esptool
 
     if esptool.__version__ != ESPTOOL_VERSION:
@@ -241,7 +261,7 @@ def run_usb_action(device, action, target, data, backup_dir, report):
                     raise ValueError("备份回读校验失败。")
             elif action == "flash":
                 original = read_assets(stub, report)
-                image = replace_expression(original, target, data)
+                image = replace_expression(original, target, data, layout)
                 if image == original:
                     return "表情与设备中的文件相同。", None
                 save_backup(backup, original)
@@ -303,10 +323,12 @@ class FlashJobs:
                 raise ValueError("此任务没有可下载的备份。")
             return self.backup_result[1]
 
-    def start_job(self, action, serial, target="", data=None):
+    def start_job(self, action, serial, target="", data=None, layout=""):
         if action not in USB_ACTIONS:
             raise ValueError("USB 操作无效。")
         if action == "flash":
+            if layout and layout not in LAYOUT_MARKERS:
+                raise ValueError("屏幕数量无效。")
             if not re.fullmatch(r"[a-z]{1,18}", target) or not data or len(data) > ASSETS_CAPACITY:
                 raise ValueError("表情目标或文件大小无效。")
             validate_gif(data)
@@ -320,14 +342,15 @@ class FlashJobs:
                 raise ValueError("有一项 USB 写入正在运行。")
             job_id = self.job["id"] + 1
             self.job = {"id": job_id, "running": True, "message": "等待 USB…", "percent": 0}
-        Thread(target=self.run_job, args=(device, action, target, data), daemon=False).start()
+        Thread(target=self.run_job, args=(device, action, target, data, layout), daemon=False).start()
         return job_id
 
-    def run_job(self, device, action, target, data):
+    def run_job(self, device, action, target, data, layout=""):
         try:
             message, exported = run_usb_action(
                 device, action, target, data, self.backup_dir,
                 lambda message, percent: self.update(message=message, percent=percent),
+                layout,
             )
         except Exception as error:
             self.update(running=False, error=True, message=str(error))
@@ -395,6 +418,7 @@ class EditorHandler(BaseHTTPRequestHandler):
             args = parse_qs(url.query)
             serial = args.get("serial", [""])[0]
             target = args.get("target", [""])[0]
+            layout = args.get("layout", [""])[0]
             self.connection.settimeout(10)
             length = int(self.headers.get("Content-Length", "0"))
             data = None
@@ -406,7 +430,7 @@ class EditorHandler(BaseHTTPRequestHandler):
                     raise ValueError("未收到完整的文件。")
             elif length != 0:
                 raise ValueError("此操作无需上传文件。")
-            job_id = self.server.jobs.start_job(action, serial, target, data)
+            job_id = self.server.jobs.start_job(action, serial, target, data, layout)
         except (ValueError, OSError) as error:
             self.reply({"error": str(error)}, 400)
         else:

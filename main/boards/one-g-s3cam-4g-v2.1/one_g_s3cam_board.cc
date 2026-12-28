@@ -5,6 +5,7 @@
 #endif
 #include "one_g_servo.h"
 #include "one_g_servo_config.h"
+#include "one_g_control.h"
 #include "dual_network_board.h"
 #include "one_g_hardware_config.h"
 #include "one_g_lcd_config.h"
@@ -207,6 +208,8 @@ private:
     Button boot_button_;
     Button volume_up_button_;
     const one_g_hardware::Config& hardware_ = one_g_hardware::ActiveConfig();
+    enum class RemoteService { None, Lan, Bluetooth };
+    RemoteService remote_service_ = RemoteService::None;
     const one_g_hardware::LcdProfile lcd_ = one_g_hardware::ProfileFor(hardware_.panel, hardware_.rotation);
     OneGLcdDisplay* display_;
     enum class BootAction { None, WifiConfig, FactoryReset };
@@ -548,12 +551,30 @@ private:
     }
 
 public:
+    void StartNetwork() override {
+        DualNetworkBoard::StartNetwork();
+        // EnterWifiConfigMode owns the original AP server and never returns.
+        switch (remote_service_) {
+            case RemoteService::Lan: one_g_control::StartLan(); break;
+            case RemoteService::Bluetooth: one_g_control::StartBluetooth(); break;
+            case RemoteService::None: break;
+        }
+    }
+
     // 构造函数
     OneGS3CamBoard() :
                            DualNetworkBoard(ONE_G_UART1_TX_PIN, ONE_G_UART1_RX_PIN, GPIO_NUM_NC,
                                             1, true, one_g_hardware::ActiveConfig().use_modem),
                            boot_button_(BOOT_BUTTON_GPIO, false, kBootLongPressMs),
                            volume_up_button_(VOLUME_UP_BUTTON_GPIO) {
+        // Decide once per boot. Keep the portal independent of saved remote
+        // settings, including while it briefly tests credentials in AP+STA mode.
+        if (!hardware_.use_modem && Settings("wifi").GetInt("force_ap") != 1 &&
+            !SsidManager::GetInstance().GetSsidList().empty()) {
+            const auto remote = one_g_servo::GetRemoteConfig();
+            if (remote.pin) remote_service_ = remote.bluetooth ? RemoteService::Bluetooth : RemoteService::Lan;
+        }
+        if (remote_service_ != RemoteService::Bluetooth) one_g_control::ReleaseBluetoothMemory();
         InitializeI2c();
         InitializeAxp173();
         InitializePowerSaveTimer();

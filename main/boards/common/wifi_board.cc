@@ -18,6 +18,7 @@
 #include "afsk_demod.h"
 
 #ifdef CONFIG_BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
+#include "../one-g-s3cam-4g-v2.1/one_g_control.h"
 #include "../one-g-s3cam-4g-v2.1/one_g_firmware_portal.h"
 #endif
 
@@ -131,7 +132,13 @@ void WifiBoard::StartNetwork() {
         auto display = Board::GetInstance().GetDisplay();
         std::string notification = Lang::Strings::CONNECTED_TO;
         notification += ssid;
+#ifdef CONFIG_BOARD_TYPE_ONE_G_S3CAM_4G_V2_1
+        // Only the normal station gets here, not the AP's credentials test.
+        display->ShowNotification(notification.c_str(), 2500);
+        Application::GetInstance().Schedule(one_g_control::ShowWifiAddress);
+#else
         display->ShowNotification(notification.c_str(), 30000);
+#endif
     });
     wifi_station.Start();
 

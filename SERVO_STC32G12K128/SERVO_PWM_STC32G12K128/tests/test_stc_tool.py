@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -7,6 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import stc
 from stc import UsbIsp, cdc_writer_devices, load_image, main, read_packet, usb_writer_node, wait_for_usb_writers
 
 
@@ -60,6 +62,53 @@ class FakeHid:
 
 
 class StcToolTest(unittest.TestCase):
+    def test_status_discovery_skips_esp32_and_never_enters_isp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for n, ids in enumerate((stc.CDC_USB_ID, (0x303a, 0x1001))):
+                usb = root / f"usb-{n}"
+                tty = root / f"ttyACM{n}"
+                tty.mkdir()
+                (usb / "interface").mkdir(parents=True)
+                (tty / "device").symlink_to(usb / "interface")
+                for key, number in zip(("idVendor", "idProduct"), ids):
+                    (usb / key).write_text(f"{number:04x}")
+            with patch("stc.TTY_SYSFS", root), patch("stc.cdc_isp") as boot, \
+                    patch("stc.query_application", return_value="20261228-car2") as query, \
+                    patch.object(sys, "argv", ["stc.py", "status"]), contextlib.redirect_stdout(io.StringIO()):
+                main()
+                query.assert_called_once_with("/dev/ttyACM0")
+                boot.assert_not_called()
+
+    def test_query_requires_correct_id_and_application(self):
+        with patch("serial.Serial") as serial, patch("stc.time.monotonic_ns", return_value=1):
+            device = serial.return_value.__enter__.return_value
+            payload = dict(id=1, ok=True, app=stc.APP, build="20261228-car2")
+            for change in (dict(id=2), dict(id=True), dict(app="other"), dict(ok=False), dict(build="")):
+                device.read_until.return_value = json.dumps({**payload, **change}).encode() + b"\n"
+                self.assertEqual(stc.query_application("/dev/ttyACM0"), "")
+            device.read_until.return_value = json.dumps(payload).encode() + b"\n"
+            self.assertEqual(stc.query_application("/dev/ttyACM0"), payload["build"])
+            for call in device.write.call_args_list:
+                self.assertEqual(json.loads(call.args[0]), {"id": 1, "cmd": "info"})
+
+    def test_cli_requires_running_build_on_same_usb_port(self):
+        code = b'"app":"ONE-G-STC32G12K128","build":"new"'
+        location = Path("/sys/usb/3-9")
+        for actual in ("old", "new"):
+            with patch.object(sys, "argv", ["stc.py", "flash-cdc"]), \
+                    patch("stc.load_image", return_value=code), patch("stc.UsbIsp") as isp, \
+                    patch("stc.hid_usb_device", return_value=location), patch("stc.time.sleep"), \
+                    patch("stc.cdc_ports", return_value={"/dev/ttyACM0": Path("/other"), "/dev/ttyACM3": location}), \
+                    patch("stc.query_application", return_value=actual) as query, contextlib.redirect_stdout(io.StringIO()):
+                if actual == "old":
+                    with self.assertRaisesRegex(SystemExit, "不符"):
+                        main()
+                else:
+                    main()
+                isp.return_value.__enter__.return_value.flash.assert_called_once_with(code)
+                query.assert_called_once_with("/dev/ttyACM3")
+
     def test_hex_checksum_bank_and_gaps(self):
         start = b"\x02\x00\xcf"
         image = (hex_record(4, 0, b"\x00\xff") + hex_record(0, 0, start)

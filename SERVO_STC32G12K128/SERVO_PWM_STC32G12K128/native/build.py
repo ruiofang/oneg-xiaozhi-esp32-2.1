@@ -17,7 +17,8 @@ SFRS = """
     P_SW2 S4BUF S4CON T4T3M T4H T4L WDT_CONTR IAP_CONTR WTST CKCON
     USBCLK USBCON USBADR USBDAT AUXR TMOD TCON TH0 TL0
 """.split()
-BIT_NAMES = {"EA": ("IE", 7), "P03": ("P0", 3), "P11": ("P1", 1), "P33": ("P3", 3)}
+BIT_NAMES = {"EA": ("IE", 7), "P03": ("P0", 3), "P11": ("P1", 1), "P33": ("P3", 3),
+             "P20": ("P2", 0), "P21": ("P2", 1), "P22": ("P2", 2), "P23": ("P2", 3)}
 
 
 def register_header():
@@ -31,7 +32,7 @@ def register_header():
         r"^#define\s+(\w+)\s+\(\*\(unsigned char volatile far \*\)(0x[\da-f]+)\)",
         vendor, re.I | re.M,
     ):
-        if xfr.startswith("PWMB_") or xfr in ("CLKDIV", "IRC48MCR", "P0PU", "P1PU"):
+        if xfr.startswith("PWMB_") or xfr in ("CLKDIV", "IRC48MCR", "P0PU", "P1PU", "P2IE"):
             lines.append(f"#define {xfr} (*(volatile __xdata unsigned char *){address}UL)")
     usb_registers = vendor[vendor.index("#define     USBBASE"):vendor.index("#define     INT0_VECTOR")]
     lines.extend(line for line in usb_registers.splitlines() if line.startswith("#define"))
@@ -45,7 +46,7 @@ def replace_once(source, old, new):
 
 
 def stage_sources(stage):
-    for name in ("main.c", "servo_protocol.c", "servo_protocol.h", "usb_cdc.h"):
+    for name in ("main.c", "servo_protocol.c", "servo_protocol.h", "usb_cdc.h", "ws2812.h"):
         shutil.copyfile(PROJECT / name, stage / name)
     shutil.copyfile(PROJECT / "native" / "cdc.c", stage / "cdc.c")
     (stage / "stc251.h").write_text(register_header(), encoding="ascii")

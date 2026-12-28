@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <wifi_station.h>
 
 LV_FONT_DECLARE(one_g_boot_prompt_font);
+LV_FONT_DECLARE(BUILTIN_TEXT_FONT);
 
 int OneGLcdDisplay::PhotoPreviewScale(int image_width, int image_height, int screen_width, int screen_height) const {
     constexpr int original_scale = LV_SCALE_NONE;
@@ -20,6 +22,7 @@ int OneGLcdDisplay::PhotoPreviewScale(int image_width, int image_height, int scr
 
 OneGLcdDisplay::~OneGLcdDisplay() {
     DisplayLockGuard lock(this);
+    ClearWifiAddress();
     if (photo_overlay_) {
         HidePhotoPreview();
         lv_timer_delete(photo_timer_);
@@ -28,6 +31,62 @@ OneGLcdDisplay::~OneGLcdDisplay() {
     if (boot_prompt_) {
         lv_obj_delete(boot_prompt_);
     }
+}
+
+const lv_font_t* OneGLcdDisplay::WifiAddressFont() const {
+    return std::min(width_, height_) < 200 ? LV_FONT_DEFAULT : &BUILTIN_TEXT_FONT;
+}
+
+void OneGLcdDisplay::ClearWifiAddress() {
+    if (wifi_timer_) {
+        lv_timer_delete(wifi_timer_);
+        wifi_timer_ = nullptr;
+    }
+    if (wifi_address_) {
+        lv_obj_delete(wifi_address_);
+        wifi_address_ = nullptr;
+    }
+}
+
+void OneGLcdDisplay::ShowWifiAddress(const char* address) {
+    DisplayLockGuard lock(this);
+    if (!display_ || persistent_message_active_) return;
+    if (!wifi_address_) {
+        // Use a separate label. Version and volume notifications share the
+        // centre, and BOOT prompts on the system layer always take priority.
+        const int side = std::min(width_, height_);
+        wifi_address_ = lv_label_create(lv_display_get_screen_active(display_));
+        if (!wifi_address_) return;
+        lv_obj_remove_style_all(wifi_address_);
+        lv_obj_set_size(wifi_address_, width_ - 12, LV_SIZE_CONTENT);
+        lv_obj_set_style_bg_color(wifi_address_, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(wifi_address_, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(wifi_address_, 8, 0);
+        // Bias the glyphs toward the wider part of a round panel.
+        lv_obj_set_style_pad_top(wifi_address_, 14, 0);
+        lv_obj_set_style_pad_bottom(wifi_address_, 6, 0);
+        lv_obj_set_style_text_color(wifi_address_, lv_color_hex(0xA1EBC8), 0);
+        lv_obj_set_style_text_font(wifi_address_, WifiAddressFont(), 0);
+        lv_obj_set_style_text_align(wifi_address_, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(wifi_address_, LV_ALIGN_TOP_MID, 0, side / 8);
+        // Check only while visible. A lost link must not leave a stale IP.
+        wifi_timer_ = lv_timer_create([](lv_timer_t* timer) {
+            auto* lcd = static_cast<OneGLcdDisplay*>(lv_timer_get_user_data(timer));
+            if (lcd->persistent_message_active_ ||
+                lv_tick_elaps(lcd->wifi_shown_at_) >= kWifiAddressMs ||
+                !WifiStation::GetInstance().IsConnected()) {
+                lcd->ClearWifiAddress();
+            }
+        }, 500, this);
+        if (!wifi_timer_) {
+            ClearWifiAddress();
+            return;
+        }
+    }
+    // Leave room for all 15 digits and dots inside the circular bezel.
+    lv_label_set_text_fmt(wifi_address_, "%s%s", round_panel_ || width_ < 200 ? "" : "IP  ", address);
+    wifi_shown_at_ = lv_tick_get();
+    lv_timer_reset(wifi_timer_);
 }
 
 void OneGLcdDisplay::SetBootPrompt(const char* text) {

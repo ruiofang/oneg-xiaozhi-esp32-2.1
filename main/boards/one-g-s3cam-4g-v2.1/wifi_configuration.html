@@ -83,6 +83,63 @@
             grid-template-columns: repeat(auto-fit, minmax(min(100%, 125px), 1fr));
             gap: 10px;
         }
+        .doll-fields[hidden], .doll-fields label[hidden], .port-tools[hidden] {
+            display: none;
+        }
+        .doll-channel input[type="color"] {
+            height: 38px;
+            padding: 2px;
+        }
+        .light-sample {
+            grid-column: 1 / -1;
+            height: 9px;
+            border-radius: 8px;
+            background: var(--lamp);
+        }
+        .light-sample[data-effect="1"] {
+            background: linear-gradient(90deg,#ff3232,#ffce00,#2ecc55,#05cede,#365dff,#dc29f0,#ff3232,#ffce00,#2ecc55,#05cede,#365dff,#dc29f0,#ff3232) 100%/200% 100%;
+            animation: spectrum 3.84s linear infinite;
+        }
+        .light-sample[data-effect="2"] { animation: breathe 3.84s ease-in-out infinite; }
+        @keyframes spectrum { to { background-position: 0 } }
+        @keyframes breathe { 50% { opacity: .08 } }
+        @media (prefers-reduced-motion: reduce) { .light-sample[data-effect] { animation: none; } }
+        .doll-channel select {
+            width: 100%;
+            padding: 5px;
+            font: inherit;
+            margin: 4px 0 8px;
+        }
+        .port-tools {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 10px;
+        }
+        .port-tools button {
+            min-height: 42px;
+            padding: 6px 10px;
+            background: #f4f8ff;
+            color: #004999;
+            font: inherit;
+            border: 1px solid #b8cde3;
+            border-radius: 5px;
+        }
+        .port-tools button:disabled {
+            color: #777;
+            background: #eee;
+        }
+        #stc-check-result {
+            display: block;
+            line-height: 1.5;
+            overflow-wrap: anywhere;
+            margin: 6px 0 12px;
+        }
+        .doll-channel small {
+            display: block;
+            margin-top: 8px;
+            line-height: 1.5;
+        }
         .doll-channel {
             margin: 12px 0;
             padding: 8px;
@@ -93,13 +150,89 @@
             margin-bottom: 6px;
             cursor: pointer;
         }
-        .doll-fields select {
-            width: 100%;
-            padding: 5px;
-        }
         .doll-fields input[type="checkbox"] {
             width: auto;
         }
+        .drive-card {
+            padding: 12px;
+            border-radius: 9px;
+            border: 1px solid #b9cfe5;
+            background: #f6faff;
+            color: #153858;
+            line-height: 1.5;
+        }
+        .drive-card > label {
+            font-weight: bold;
+            margin: 0;
+        }
+        #car-mode, #remote-settings input[type="radio"] {
+            width: 19px;
+            height: 19px;
+            vertical-align: middle;
+            accent-color: #0063b5;
+        }
+        .drive-card small {
+            display: block;
+            margin-top: 6px;
+        }
+        body.driving { background: #eef3f6; }
+        .driving .language-switch, .driving .tabs, .driving .portal-actions { display: none; }
+        #drive-tab { background: none; border: none; padding: 0; color: #132c40; }
+        .drive-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+        .drive-row button {
+            background: none; color: #155576; font: inherit; font-size: 15px;
+            border: none; min-height: 44px; padding: 4px;
+        }
+        .drive-row h2 { margin: 0; font-size: 20px; }
+        #drive-console { margin-top: 10px; padding: 16px; border-radius: 18px; background: #fff; }
+        #drive-console p { font-size: 14px; color: #486276; margin: 8px 0 0; }
+        #drive-type { font-weight: bold; font-size: 17px; }
+        #drive-roles { font-size: 13px; color: #486276; margin-top: 5px; }
+        #drive-speed-text { font-size: 24px; color: #00695e; font-weight: bold; font-variant-numeric: tabular-nums; }
+        #drive-speed { accent-color: #00695e; padding: 0; height: 32px; margin: 6px 0; }
+        #drive-status { border-radius: 9px; background: #183858; padding: 10px 12px; color: white; margin-top: 10px; }
+        #drive-pad {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 7px;
+            margin-top: 10px;
+        }
+        #drive-pad[hidden] { display: none; }
+        #drive-pad button, .spin-tools button {
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-touch-callout: none;
+            cursor: pointer;
+        }
+        #drive-pad button {
+            padding: 7px 0;
+            min-height: clamp(66px, 11vh, 104px);
+            border: 1px solid #cedce4;
+            border-radius: 14px;
+            background: #eff5f7;
+            color: #173c55;
+            font: inherit;
+            font-size: 14px;
+            font-weight: bold;
+        }
+        #drive-pad button b { display: block; font: 600 26px/1.15 sans-serif; margin-bottom: 3px; }
+        #drive-pad b.arrow { width: 25px; height: 25px; font-size: 0; margin: 2px auto 6px; background: currentColor; transform: rotate(var(--turn)); clip-path: polygon(50% 3%,94% 47%,84% 57%,57% 30%,57% 96%,43% 96%,43% 30%,16% 57%,6% 47%); }
+        #drive-pad button.held, .spin-tools button.held { color: white; background: #00695e; }
+        #drive-pad #car-stop { color: white; background: #bc3041; border-color: #bc3041; }
+        #open-drive { width: 100%; color: white; background: #00695e; border: none; font-weight: bold; border-radius: 8px; min-height: 44px; font-size: 16px; margin-top: 10px; }
+        @media (max-height: 500px) and (min-width: 560px) {
+            .driving .container { max-width: 780px; margin-top: 0; padding-top: 2px; }
+            #drive-console:not([hidden]) { display: grid; grid-template-columns: 2fr 3fr; gap: 12px; margin-top: 6px; padding: 10px; }
+            #drive-pad { margin-top: 0; gap: 5px; }
+            #drive-pad button { min-height: 56px; padding: 1px; }
+        }
+        #car-speed { padding: 0; margin: 8px 0; accent-color: #0064b8; }
+        #car-route { font-weight: bold; }
+        #car-route.invalid { color: #a1272b; }
+        #drive-status { font-size: 14px; }
+        #remote-settings { margin-top: 12px; }
+        #remote-settings label { margin: 9px 0 4px; }
         #remember_bssid, #sleep_mode {
             width: auto;
         }
@@ -302,6 +435,7 @@
         /* ========== Toast Message Styles ========== */
         .toast {
             position: fixed;
+            pointer-events: none;
             top: 50%;
             left: 50%;
             transform: translate(-50%, -50%);
@@ -442,6 +576,7 @@
         <div class="tab-row">
             <button type="button" class="tab" aria-controls="hardware-tab" aria-pressed="false" onclick="switchTab('hardware')">硬件设置</button>
             <button type="button" class="tab" id="doll-tab-button" aria-controls="doll-tab" aria-pressed="false" onclick="switchTab('doll')" hidden disabled>玩偶舵机</button>
+            <button type="button" class="tab" id="drive-tab-button" aria-controls="drive-tab" aria-pressed="false" onclick="switchTab('drive')" hidden disabled>小车驾驶</button>
             <button type="button" class="tab" id="wake-word-tab-button" aria-controls="wake-word-tab" aria-pressed="false" onclick="switchTab('wake-word')" data-lang="wake_word_tab" @ONE_G_WAKE_WORD_TAB_HIDDEN@ disabled>自定义唤醒词</button>
         </div>
     </div>
@@ -625,11 +760,70 @@
     <div id="doll-tab" class="tab-content">
         <form id="doll-form" onsubmit="saveDollConfig(event)">
             <fieldset id="doll-settings" disabled>
-                <p>展开通道可单独设置。每次偏转后回中算一次，连续动作在两个位置按该通道的设定时间停留。</p>
+                <p>四路默认都是定位舵机。切换模式前，先断电拔下该路外设。空载配置并保存，重启后再断电接线。</p>
+                <div class="port-tools"><button type="button" id="stc-check">检测扩展板</button></div>
+                <small id="stc-check-result" role="status">通过 H6 读取 STC 固件版本和当前模式，不改变输出。</small>
+                <section class="drive-card">
+                    <label><input id="car-mode" type="checkbox"> 小车模式 · 左右差速</label>
+                    <div id="car-options" hidden>
+                        <small>快捷分配会将选中通道改成 360° 舵机，右轮默认反向。也可展开下方通道自由分配左右轮。</small>
+                        <div class="port-tools">
+                            <button type="button" id="car-two">两驱 · CH1 / 2</button>
+                            <button type="button" id="car-four">四驱 · 全部</button>
+                        </div>
+                        <small id="car-route" role="status"></small>
+                        <label>默认速度 <output id="car-speed-text" for="car-speed"></output>
+                            <input type="range" min="1" max="100" value="25" id="car-speed">
+                        </label>
+                        <button type="button" id="open-drive" onclick="switchTab('drive')" hidden>进入小车驾驶</button>
+                        <small id="car-hint">保存并重启后，进入“小车驾驶”操作。</small>
+                    </div>
+                </section>
                 <div id="doll-channels"></div>
+                <details id="remote-settings" class="drive-card">
+                    <summary>手机遥控 · 局域网 / 蓝牙</summary>
+                    <label><input type="radio" name="remote_mode" id="remote-lan" value="web" checked> 局域网网页（默认）</label>
+                    <small>连接同一路由器，在浏览器打开 http://设备IP/ 。仅在可信 Wi-Fi 使用，HTTP 不加密。</small>
+                    <label><input type="radio" name="remote_mode" id="remote-ble" value="ble"> 蓝牙 BLE 串口</label>
+                    <small id="remote-ble-tip">手机选择 ONE-G-xxxx，在系统配对框输入控制码。一次仅连接一台手机。</small>
+                    <label for="remote-pin">六位控制码</label>
+                    <input id="remote-pin" type="password" autocomplete="new-password" inputmode="numeric"
+                           pattern="[1-9][0-9]{5}" maxlength="6" placeholder="请输入六位数字，首位不能是 0">
+                    <small>两种方式只运行一种。未设置控制码时不开放遥控。保存并重启后生效。配网热点始终独立可用。请勿复用其他密码。</small>
+                </details>
             </fieldset>
             <p id="doll-status" role="status" aria-live="polite"></p>
         </form>
+    </div>
+    <div id="drive-tab" class="tab-content">
+        <div class="drive-row">
+            <button type="button" id="drive-back" onclick="switchTab('doll')">‹ 返回配置</button>
+            <h2>小车驾驶</h2>
+            <button type="button" id="drive-wifi" onclick="switchTab('wifi')">Wi-Fi 配网</button>
+        </div>
+        <div id="drive-status" role="status" aria-live="polite"></div>
+        <div id="drive-console" hidden>
+            <div>
+                <div class="drive-row">
+                    <span id="drive-type"></span>
+                    <output for="drive-speed" id="drive-speed-text"></output>
+                </div>
+                <div id="drive-roles"></div>
+                <input type="range" min="1" max="100" value="25" id="drive-speed" aria-label="本次行驶速度">
+                <p>按住行驶，松开停车。先架空试转。</p>
+            </div>
+            <div id="drive-pad">
+                <button type="button" data-drive="forward_left"><b class="arrow" style="--turn:-45deg" aria-hidden="true">↖</b>左前</button>
+                <button type="button" data-drive="forward"><b class="arrow" style="--turn:0deg" aria-hidden="true">↑</b>前进</button>
+                <button type="button" data-drive="forward_right"><b class="arrow" style="--turn:45deg" aria-hidden="true">↗</b>右前</button>
+                <button type="button" data-drive="left"><b>↺</b>原地左转</button>
+                <button type="button" id="car-stop"><b>■</b>停车</button>
+                <button type="button" data-drive="right"><b>↻</b>原地右转</button>
+                <button type="button" data-drive="backward_left"><b class="arrow" style="--turn:-135deg" aria-hidden="true">↙</b>左后</button>
+                <button type="button" data-drive="backward"><b class="arrow" style="--turn:180deg" aria-hidden="true">↓</b>后退</button>
+                <button type="button" data-drive="backward_right"><b class="arrow" style="--turn:135deg" aria-hidden="true">↘</b>右后</button>
+            </div>
+        </div>
     </div>
         <footer class="portal-actions">
             <p id="portal-action-status" role="status" aria-live="polite"></p>
@@ -1611,7 +1805,7 @@
             scanRefresh.disabled = scanInProgress || isPortalBusy();
         }
 
-        async function fetchWifiJson(url, options, timeout = 5000) {
+        async function fetchWifiJson(url, options, timeout = 5000, readError = false) {
             const controller = typeof AbortController === 'function' ? new AbortController() : null;
             let timer;
             try {
@@ -1621,6 +1815,9 @@
                     ...(controller ? { signal: controller.signal } : {})
                 }).then(result => {
                     if (!result.ok) {
+                        if (readError && [400, 500].includes(result.status)) {
+                            return result.text().then(message => ({ok: false, message: message.slice(0, 180)}));
+                        }
                         throw new Error('HTTP ' + result.status);
                     }
                     return result.json();
@@ -1849,6 +2046,7 @@
                 }
                 const status = result && result.status;
                 if (status === 'connected' || status === 'restarting') {
+                    showLanAddress(result.lan_ip);
                     return status;
                 }
                 if (status === 'failed') {
@@ -1875,6 +2073,7 @@
                 const result = await fetchWifiJson('/submit/status', undefined, 2000);
                 if (wifiBusy) return false;
                 if (result.status === 'connected' || result.status === 'restarting') {
+                    showLanAddress(result.lan_ip);
                     return followWifiRequest(result.id, undefined, result.status);
                 }
                 if (result.status === 'failed') {
@@ -1885,6 +2084,14 @@
                 // The page remains usable while the hotspot connection settles.
             }
             return false;
+        }
+
+        function showLanAddress(ip) {
+            if (!ip || document.getElementById('lan-address')) return;
+            const address = document.createElement('p');
+            address.id = 'lan-address';
+            address.textContent = '重启后，手机接入同一 Wi-Fi 即可遥控。请记下 http://' + ip + '/';
+            wifiProgress.after(address);
         }
 
         async function showWifiSuccess(requestId, status, messages) {
@@ -2341,13 +2548,231 @@
             return label;
         }
 
+        const carMode = document.getElementById('car-mode');
+        const remoteLan = document.getElementById('remote-lan');
+        const remoteBle = document.getElementById('remote-ble');
+        const remotePin = document.getElementById('remote-pin');
+        let pinSet = false;
+        function requirePin() {
+            remotePin.required = !pinSet && remoteBle.checked;
+        }
+        remoteLan.onchange = remoteBle.onchange = requirePin;
+        const carSpeed = document.getElementById('car-speed');
+        const carRoute = document.getElementById('car-route');
+        const driveTabButton = document.getElementById('drive-tab-button');
+        const driveConsole = document.getElementById('drive-console');
+        const driveSpeed = document.getElementById('drive-speed');
+        const drivePad = document.getElementById('drive-pad');
+        const driveStatus = document.getElementById('drive-status');
+        driveSpeed.oninput = () => { document.getElementById('drive-speed-text').textContent = driveSpeed.value + '%'; };
+        let openDriveOnLoad = location.hash === '#drive';
+        let savedCarMode = false;
+        let driveHold = null;
+        let stoppingDrive = false;
+        const channelPanels = () => Array.from(document.querySelectorAll('.doll-channel'));
+
+        function updateCar() {
+            const panels = channelPanels();
+            const channels = panels.map(panel => panel.readChannel());
+            const wheels = side => channels.filter(c => c.mode === 3 && c.wheel === side)
+                                          .map(c => 'CH' + c.channel);
+            const left = wheels(1), right = wheels(2);
+            const valid = left.length > 0 && left.length === right.length;
+            const clean = panels.every(panel => panel.spinSaved());
+            document.getElementById('car-options').hidden = !carMode.checked;
+            carRoute.classList.toggle('invalid', !valid);
+            carRoute.textContent = '左轮 ' + (left.join('、') || '未选') + '　右轮 ' + (right.join('、') || '未选') +
+                (valid ? '' : '。请选择一左一右或两左两右。');
+            const ready = valid && clean && savedCarMode && carMode.checked;
+            driveTabButton.disabled = driveTabButton.hidden = !savedCarMode;
+            driveConsole.hidden = document.getElementById('open-drive').hidden = !ready;
+            document.getElementById('car-hint').textContent = ready ?
+                '默认速度用于新会话和语音行驶。驾驶页调速仅本次有效。' : '请分配车轮并保存重启，再进入“小车驾驶”。';
+            document.getElementById('drive-type').textContent = left.length === 2 ? '四轮差速' : '两轮差速';
+            document.getElementById('drive-roles').textContent = carRoute.textContent;
+            if (!driveHold && !stoppingDrive) {
+                driveStatus.textContent = ready ? '等待操作 · 按住方向键行驶' : '车轮设置已更改。请返回配置，保存并重启后再驾驶。';
+            }
+            for (const panel of panels) panel.refreshSpin();
+            return !carMode.checked || valid;
+        }
+
+        function assignWheels(count) {
+            const panels = channelPanels();
+            if (panels.slice(0, count).some(p => [1, 2].includes(p.readChannel().mode))) {
+                showToast('快捷分配不会覆盖灯带或输入。请先在相应通道手动修改接口模式。');
+                return;
+            }
+            panels.forEach((p, i) => p.assignWheel(i < count ? 1 + i % 2 : 0));
+            updateCar();
+        }
+        document.getElementById('car-two').onclick = () => assignWheels(2);
+        document.getElementById('car-four').onclick = () => assignWheels(4);
+        carMode.addEventListener('change', updateCar);
+        function showCarSpeed() {
+            document.getElementById('car-speed-text').textContent = carSpeed.value + '%';
+        }
+        carSpeed.addEventListener('input', showCarSpeed);
+
+        async function driveRequest(data) {
+            const reply = await fetchWifiJson('/doll/drive', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(data), keepalive: data.action === 'stop'
+            }, data.action === 'stop' ? 1000 : 360);
+            if (!reply.ok) throw new Error('Drive not confirmed');
+            return reply;
+        }
+
+        async function stopDrive(force = false, failed = false) {
+            const hold = driveHold;
+            if ((!hold && !force) || stoppingDrive) return;
+            stoppingDrive = true;
+            driveHold = null;
+            if (hold) {
+                clearTimeout(hold.timer);
+                hold.button.classList.remove('held');
+            } else {
+                setSettingsBusy(true);
+            }
+            const status = hold ? hold.status : driveStatus;
+            status.textContent = '正在停车…';
+            try {
+                const reply = await driveRequest({action: 'stop'});
+                if (reply.drive_mask !== 0) throw new Error('Stop not confirmed');
+                status.textContent = failed ? '行驶请求中断，扩展板已确认停车。请重新按住。' : '扩展板已确认停车指令';
+            } catch (e) {
+                status.textContent = '未收到停车确认，请检查车辆状态、供电和扩展板固件。';
+            } finally {
+                stoppingDrive = false;
+                setSettingsBusy(false);
+            }
+        }
+
+        function bindDrive(button, command, status) {
+            button.type = 'button';
+            button.oncontextmenu = event => event.preventDefault();
+            async function begin(event) {
+                if (driveHold || stoppingDrive || isPortalBusy() || document.hidden || !button.getClientRects().length) return;
+                const pointer = event.pointerId;
+                if (pointer !== undefined) {
+                    if (!event.isPrimary || event.button !== 0) return;
+                    event.preventDefault();
+                    button.setPointerCapture(pointer);
+                }
+                const hold = {button, pointer, status};
+                driveHold = hold;
+                button.classList.add('held');
+                setSettingsBusy(true);
+                status.textContent = '等待扩展板确认…';
+                try {
+                    const {token} = await driveRequest({action: 'arm'});
+                    if (!token) throw new Error('Missing token');
+                    const repeat = async () => {
+                        if (driveHold !== hold) return;
+                        try {
+                            const data = command();
+                            const reply = await driveRequest({...data, token});
+                            if (driveHold !== hold) return;
+                            if (!reply.drive_mask) throw new Error('No active drive');
+                            status.textContent = '已下发 ' + button.textContent + ' · ' + data.speed + '% · 松开停车';
+                            hold.timer = setTimeout(repeat, 120);
+                        } catch (e) {
+                            if (driveHold === hold) stopDrive(false, true);
+                        }
+                    };
+                    await repeat();
+                } catch (e) {
+                    if (driveHold === hold) stopDrive(false, true);
+                }
+            }
+            button.addEventListener('pointerdown', begin);
+            const owns = event => driveHold?.button === button && driveHold.pointer === event.pointerId;
+            for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+                button.addEventListener(type, event => { if (owns(event)) stopDrive(); });
+            }
+            button.addEventListener('pointermove', event => {
+                if (!owns(event)) return;
+                const box = button.getBoundingClientRect();
+                if (!event.buttons || event.clientX < box.left || event.clientX > box.right ||
+                    event.clientY < box.top || event.clientY > box.bottom) stopDrive();
+            });
+            button.addEventListener('keydown', event => {
+                if (event.key !== ' ' && event.key !== 'Enter') return;
+                event.preventDefault();
+                if (!event.repeat) begin(event);
+            });
+            button.addEventListener('keyup', event => {
+                if ((event.key === ' ' || event.key === 'Enter') && owns(event)) stopDrive();
+            });
+            button.addEventListener('blur', () => { if (driveHold?.button === button) stopDrive(); });
+        }
+
+        for (const button of drivePad.querySelectorAll('[data-drive]')) {
+            bindDrive(button, () => ({action: button.dataset.drive, speed: driveSpeed.valueAsNumber}), driveStatus);
+        }
+        document.getElementById('car-stop').onclick = () => stopDrive(true);
+        window.addEventListener('blur', () => stopDrive());
+        window.addEventListener('pagehide', () => stopDrive());
+        document.addEventListener('visibilitychange', () => { if (document.hidden) stopDrive(); });
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') stopDrive(); });
+        dollSettings.addEventListener('input', () => { if (driveHold) stopDrive(); });
+
+        const stcStatus = document.getElementById('stc-check-result');
+        async function queryPort(data, result, format) {
+            if (isPortalBusy()) return;
+            setSettingsBusy(true);
+            dollSettings.disabled = true;
+            result.textContent = '等待扩展板确认…';
+            try {
+                const state = await fetchWifiJson('/doll/port', {
+                    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
+                }, 3000, true);
+                if (state.ok !== true) {
+                    result.textContent = '未确认。' + (state.message || '请检测扩展板。');
+                } else if (data.channel && data.channel !== state.channel) {
+                    result.textContent = '未确认。扩展板回复的通道不一致。';
+                } else {
+                    result.textContent = format(state);
+                }
+            } catch (_) {
+                result.textContent = '未确认。未收到主控的有效回复，请检查手机是否仍连接配网热点。';
+            } finally {
+                dollSettings.disabled = false;
+                setSettingsBusy(false);
+            }
+        }
+        document.getElementById('stc-check').onclick = () => queryPort({action: 'probe'}, stcStatus, state => {
+            const names = ['舵机', '灯带', '输入', '360°'];
+            let mismatch = false;
+            const ports = channelPanels().map(panel => {
+                const bit = 1 << (panel.portNumber - 1);
+                const mode = state.rgb_mask & bit ? 1 : state.input_mask & bit ? 2 : state.spin_mask & bit ? 3 : 0;
+                if (mode !== panel.savedMode) mismatch = true;
+                return 'CH' + panel.portNumber + ' ' + names[mode];
+            });
+            const warning = state.build === '20261228-car1' ? ' 此版本可能写入无效，请升级至 car3 或更新版。'
+                : mismatch ? ' 实际模式与主控已保存设置不一致。' : ' 与主控已保存设置一致。';
+            const fx = state.max_effect >= 2 ? ' 支持流动彩虹和呼吸灯。' :
+                (state.build === '20261228-car1' ? '' : ' 动态灯效需要 car3 或更新版。');
+            return 'STC ' + state.build + ' · ' + ports.join('、') + '。' + warning + fx;
+        });
+
+        const lightEffects = ['单色常亮', '流动彩虹', '呼吸灯'];
         function renderDollChannel(channel) {
             const panel = document.createElement('details');
             panel.className = 'doll-channel';
+            panel.portNumber = channel.channel;
+            panel.savedMode = channel.mode;
             const summary = document.createElement('summary');
-            const fields = document.createElement('div');
+            panel.append(summary);
+            const mode = document.createElement('select');
+            const modes = ['普通定位舵机', 'WS2812 灯带', 'IO 输入', '360° 连续旋转舵机'];
+            modes.forEach((text, value) => mode.add(new Option(text, value)));
+            mode.value = channel.mode;
+            addDollField(panel, 'mode', '接口模式', mode);
+            const fields = document.createElement('fieldset');
             fields.className = 'doll-fields';
-            panel.append(summary, fields);
+            panel.append(fields);
 
             const role = document.createElement('select');
             const roles = ['不参与动作', '左手', '右手', '左脚', '右脚', '脖子', '尾巴', '其他用途'];
@@ -2363,11 +2788,13 @@
                 nameLabel.hidden = !custom;
                 name.required = custom;
                 const roleName = (custom && name.value.trim()) || roles[role.value];
-                summary.textContent = `${channel.pin} / CH${channel.channel} / ${roleName}`;
+                const type = Number(mode.value);
+                const purpose = type === 3 ? '360° · ' + (carMode.checked ? sides[wheel.value] : sides[0]) :
+                    type === 0 ? roleName : modes[type];
+                summary.textContent = `${channel.pin} / CH${channel.channel} / ${purpose}`;
             }
             role.addEventListener('change', updateRole);
             name.addEventListener('input', updateRole);
-            updateRole();
 
             const reversed = document.createElement('input');
             reversed.type = 'checkbox';
@@ -2390,6 +2817,160 @@
                 input.value = channel[key];
                 addDollField(fields, key, title, input);
             }
+
+            const lights = document.createElement('fieldset');
+            lights.className = 'doll-fields';
+            const effect = document.createElement('select');
+            lightEffects.forEach((label, i) => effect.add(new Option(label, i)));
+            effect.value = channel.effect ?? 0;
+            addDollField(lights, 'effect', '灯光模式', effect);
+            const color = document.createElement('input');
+            color.type = 'color';
+            color.value = '#' + [channel.r, channel.g, channel.b].map(n => n.toString(16).padStart(2, '0')).join('');
+            const colorLabel = addDollField(lights, 'color', '灯光颜色', color);
+            for (const [key, label, min, max] of [['led_count', '灯珠数', 1, 60], ['brightness', '最高亮度 (%)', 0, 100]]) {
+                const input = document.createElement('input');
+                Object.assign(input, {type: 'number', required: true, min, max, value: channel[key]});
+                addDollField(lights, key, label, input);
+            }
+            const sample = document.createElement('div');
+            sample.className = 'light-sample';
+            sample.title = '灯效示意，实际效果以灯带为准';
+            lights.append(sample);
+            effect.onchange = color.oninput = () => {
+                colorLabel.hidden = effect.value === '1';
+                sample.dataset.effect = effect.value;
+                sample.style.setProperty('--lamp', color.value);
+            };
+            effect.onchange();
+            const rotation = document.createElement('fieldset');
+            rotation.className = 'doll-fields';
+            const wheel = document.createElement('select');
+            const sides = ['独立旋转', '左轮', '右轮'];
+            sides.forEach((label, i) => wheel.add(new Option(label, i)));
+            wheel.value = channel.wheel ?? 0;
+            const wheelLabel = addDollField(rotation, 'wheel', '小车用途', wheel);
+            const reverse = document.createElement('input');
+            reverse.type = 'checkbox';
+            reverse.checked = !!channel.spin_reversed;
+            addDollField(rotation, 'spin_reversed', '旋转反向 ', reverse);
+            for (const [key, label, min, max, fallback] of [
+                ['stop_us', '停转脉宽 (µs)', 1300, 1700, 1500],
+                ['span_us', '满速偏移 (µs)', 50, 500, 300]
+            ]) {
+                const input = document.createElement('input');
+                Object.assign(input, {type: 'number', required: true, min, max, value: channel[key] ?? fallback});
+                addDollField(rotation, key, label, input);
+            }
+            const spinTools = document.createElement('div');
+            spinTools.className = 'port-tools spin-tools';
+            const hint = document.createElement('small');
+            const tools = document.createElement('div');
+            tools.className = 'port-tools';
+            const result = document.createElement('small');
+            result.className = 'port-result';
+            result.setAttribute('role', 'status');
+            panel.append(lights, rotation, hint, tools, spinTools, result);
+            for (const [label, speed] of [['反转', -15], ['测停转', 0], ['正转', 15]]) {
+                const button = document.createElement('button');
+                button.textContent = label;
+                bindDrive(button, () => ({action: 'spin', channel: channel.channel, speed}), result);
+                spinTools.append(button);
+            }
+
+            function lightValues() {
+                const [r, g, b] = color.value.slice(1).match(/../g).map(hex => parseInt(hex, 16));
+                return {r, g, b, effect: Number(effect.value), brightness: lights.elements.brightness.valueAsNumber,
+                        led_count: lights.elements.led_count.valueAsNumber};
+            }
+            panel.readChannel = () => {
+                const selected = Number(mode.value);
+                const entry = {...channel, mode: selected};
+                if (selected === 3) {
+                    Object.assign(entry, {wheel: Number(wheel.value), spin_reversed: reverse.checked,
+                        stop_us: rotation.elements.stop_us.valueAsNumber,
+                        span_us: rotation.elements.span_us.valueAsNumber});
+                }
+                if (selected === 1) Object.assign(entry, lightValues());
+                if (selected === 0) {
+                    entry.role = Number(role.value);
+                    entry.reversed = reversed.checked;
+                    entry.custom_name = name.value;
+                    entry.release_after_motion = afterMotion.value === 'release';
+                    for (const [key] of dollChannelFields) entry[key] = fields.elements[key].valueAsNumber;
+                }
+                return entry;
+            };
+
+            panel.spinSaved = () => {
+                const now = panel.readChannel();
+                if (now.mode !== 3 && channel.mode !== 3) return true;
+                return ['mode', 'wheel', 'spin_reversed', 'stop_us', 'span_us'].every(k => now[k] === channel[k]);
+            };
+            panel.refreshSpin = () => {
+                wheelLabel.hidden = !carMode.checked;
+                const spin = Number(mode.value) === 3;
+                spinTools.hidden = !spin || !panel.spinSaved();
+                if (spin && !driveHold && !stoppingDrive) {
+                    result.textContent = spinTools.hidden ? '请保存并重启后再试转。' : '架空车轮，按住低速试转。松开即停。';
+                }
+                updateRole();
+            };
+            panel.assignWheel = side => {
+                if (side) mode.value = '3';
+                if (mode.value !== '3') return;
+                wheel.value = side;
+                if (side) reverse.checked = side === 2;
+                updateMode();
+            };
+            rotation.addEventListener('input', updateCar);
+
+            async function requestPort(action) {
+                if (isPortalBusy() || Number(mode.value) !== channel.mode) return;
+                const data = {channel: channel.channel, mode: channel.mode};
+                if (action === 'apply') {
+                    for (const input of lights.elements) if (!input.reportValidity()) return;
+                    Object.assign(data, lightValues());
+                } else if (action === 'off') {
+                    Object.assign(data, lightValues(), {led_count: channel.led_count, brightness: 0, effect: 0});
+                }
+                await queryPort(data, result, state => {
+                    if (channel.mode === 2) return state.level === 0 ? '低电平 (0) · 开关闭合' : '高电平 (1) · 开关断开';
+                    const fx = state.effect ?? 0;
+                    if (data.effect !== undefined && data.effect !== fx) return '灯效未确认，请检测扩展板并升级到 car3 或更新版。';
+                    const rgb = fx === 1 ? '' : `RGB (${state.r}, ${state.g}, ${state.b})，`;
+                    return `扩展板设定：${state.count} 颗，${lightEffects[fx]}，${rgb}亮度 ${state.brightness}%`;
+                });
+            }
+
+            function updateMode() {
+                const selected = Number(mode.value);
+                fields.disabled = fields.hidden = selected !== 0;
+                lights.disabled = lights.hidden = selected !== 1;
+                rotation.disabled = rotation.hidden = selected !== 3;
+                tools.hidden = ![1, 2].includes(selected) || selected !== channel.mode;
+                tools.replaceChildren();
+                result.textContent = selected !== channel.mode ? '保存并重启后，重新进入本页即可测试。' : '';
+                hint.textContent = [
+                    '每次偏转后回中算一次，连续动作在两个位置按设定时间停留。',
+                    '色条仅示意。1～60 颗，亮度 0 关灯。流动彩虹和呼吸灯需 STC car3 或更新版。试灯仅临时生效，保存并重启设置开机灯光。DIN 接信号脚，独立 5 V 供电并共地，不接板上 +5 V。',
+                    '开关接信号脚和 GND。板上已上拉到 5 V，闭合为低电平。',
+                    '360° 舵机控制转速和方向。停转点 1300～1700 µs，若静止时仍转动，微调停转点。满速偏移 50～500 µs，可用来匹配左右轮速度。'
+                ][selected];
+                const actions = selected === 1 ? [['apply', '试灯'], ['off', '关灯'], ['read', '读取灯光']] : [['read', '读取电平']];
+                if (!tools.hidden) {
+                    for (const [action, caption] of actions) {
+                        const button = document.createElement('button');
+                        button.type = 'button';
+                        button.textContent = caption;
+                        button.addEventListener('click', () => requestPort(action));
+                        tools.append(button);
+                    }
+                }
+                panel.refreshSpin();
+            }
+            mode.addEventListener('change', () => { updateMode(); updateCar(); });
+            updateMode();
             return panel;
         }
 
@@ -2487,11 +3068,26 @@
                 const response = await fetch('/doll/config', {cache: 'no-store'});
                 if (!response.ok) return;
                 const config = await response.json();
+                savedCarMode = carMode.checked = !!config.car_mode;
+                remoteBle.disabled = !config.ble_available;
+                remoteBle.checked = !remoteBle.disabled && config.remote_mode === 'ble';
+                remoteLan.checked = !remoteBle.checked;
+                if (remoteBle.disabled) document.getElementById('remote-ble-tip').textContent = '此固件未编译 BLE 支持。';
+                pinSet = !!config.pin_set;
+                if (pinSet) remotePin.placeholder = '已设置，留空保留原控制码';
+                remotePin.value = '';
+                requirePin();
+                driveSpeed.value = carSpeed.value = config.car_speed ?? 25;
+                driveSpeed.oninput();
+                showCarSpeed();
                 document.getElementById('doll-channels').replaceChildren(...config.channels.map(renderDollChannel));
+                updateCar();
                 dollSettings.disabled = false;
                 dollSave.disabled = false;
                 dollTabButton.disabled = false;
                 dollTabButton.hidden = false;
+                if (openDriveOnLoad && savedCarMode && !isPortalBusy()) switchTab('drive');
+                openDriveOnLoad = false;
             } catch (err) {
                 console.error('Error loading doll config:', err);
             }
@@ -2500,23 +3096,21 @@
         async function saveDollConfig(event) {
             event.preventDefault();
             if (isPortalBusy() || dollSave.disabled) return;
-            const config = {channels: []};
+            if (!updateCar()) {
+                showToast('请分配一左一右或两左两右的 360° 舵机。');
+                carRoute.scrollIntoView({block: 'center'});
+                return;
+            }
+            const config = {channels: [], car_mode: carMode.checked, car_speed: carSpeed.valueAsNumber};
+            config.remote_mode = remoteBle.checked ? 'ble' : 'web';
+            if (remotePin.value) config.control_pin = Number(remotePin.value);
             const panels = document.querySelectorAll('.doll-channel');
             for (const panel of panels) {
-                const field = key => panel.querySelector(`[name="${key}"]`);
-                const channel = {
-                    role: Number(field('role').value),
-                    reversed: field('reversed').checked,
-                    custom_name: field('custom_name').value,
-                    release_after_motion: field('after_motion').value === 'release'
-                };
-                for (const [key] of dollChannelFields) {
-                    channel[key] = field(key).valueAsNumber;
-                }
+                const channel = panel.readChannel();
                 if (!(channel.low_us < channel.center_us && channel.center_us < channel.high_us)) {
                     panel.open = true;
                     dollStatus.textContent = '脉宽须满足最小脉宽 < 中位脉宽 < 最大脉宽。';
-                    field('center_us').focus();
+                    panel.querySelector('[name=center_us]').focus();
                     return;
                 }
                 config.channels.push(channel);
@@ -2543,12 +3137,17 @@
                 dollSave.disabled = false;
                 setSettingsBusy(false);
             }
-            dollStatus.textContent = '已保存玩偶参数。';
-            await rebootAfterSave();
+            dollSettings.disabled = dollSave.disabled = true;
+            for (const status of dollForm.querySelectorAll('.port-result')) status.textContent = '';
+            stcStatus.textContent = dollStatus.textContent = '主控设置已保存。重启完成后重新进入本页，检测扩展板并试用。';
+            if (!await rebootAfterSave()) {
+                // Keep the exit/restart action available. Reload saved channel modes before allowing tests.
+                await loadDollConfig();
+            }
         }
 
         dollForm.addEventListener('invalid', event => {
-            const panel = event.target.closest('.doll-channel');
+            const panel = event.target.closest('.doll-channel, #remote-settings');
             if (panel) panel.open = true;
         }, true);
 
@@ -2558,7 +3157,22 @@
          * Switch between tabs
          */
         function switchTab(tabName) {
+            if (tabName === 'drive' && (driveTabButton.disabled || rebootPending || wifiBusy || firmwareBusy)) return;
+            openDriveOnLoad = false;
             const panelId = tabName + '-tab';
+            if (driveHold && driveHold.button.closest('.tab-content')?.id !== panelId) stopDrive();
+            const wasDriving = document.body.classList.contains('driving');
+            // Keep the driving screen bookmarkable. Captive WebViews can
+            // disallow history changes, so navigation must also work without it.
+            try {
+                if (tabName === 'drive' && location.hash !== '#drive') {
+                    history.pushState(null, '', '#drive');
+                } else if (tabName !== 'drive' && location.hash === '#drive') {
+                    history.replaceState(null, '', location.pathname + location.search);
+                }
+            } catch {}
+            document.body.classList.toggle('driving', tabName === 'drive');
+            if (wasDriving || tabName === 'drive') window.scrollTo(0, 0);
             document.querySelectorAll('.tab-content').forEach(content => {
                 content.classList.toggle('active', content.id === panelId);
             });
@@ -2572,6 +3186,15 @@
             });
             if (tabName === 'hardware') loadHardwareConfig();
         }
+
+        window.addEventListener('hashchange', () => {
+            openDriveOnLoad = location.hash === '#drive';
+            if (openDriveOnLoad) {
+                if (savedCarMode && !isPortalBusy()) switchTab('drive');
+            } else if (document.body.classList.contains('driving')) {
+                switchTab(location.hash === '#firmware' ? 'firmware' : 'wifi');
+            }
+        });
 
         /**
          * Show toast notification
@@ -2645,6 +3268,9 @@
                 switchTab('firmware');
                 await loadFirmwareStatus();
             }
+            // Wi-Fi scanning can take several seconds. A direct #drive link
+            // only needs the saved hardware and wheel configuration.
+            if (openDriveOnLoad) loadHardwareConfig();
             await loadSavedList();
             await loadAPList();
             try {

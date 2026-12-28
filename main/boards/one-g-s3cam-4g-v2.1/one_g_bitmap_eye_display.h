@@ -78,6 +78,7 @@ public:
     void SetChatMessage(const char* role, const char* content) override;
     void SetPreviewImage(std::unique_ptr<LvglImage> image) override;
     void SetBootPrompt(const char* text) override;
+    void ShowWifiAddress(const char* address) override;
 
     // 位图眼睛模式完全绕过 LVGL, 以下方法重写为空操作
     void SetStatus(const char* status) override {}
@@ -86,6 +87,7 @@ public:
     void UpdateStatusBar(bool update_all = false) override {}
 
 private:
+    std::unique_ptr<LvglImage> TextImage(const char* text, const lv_font_t* font, int width, int height);
     bool RenderPhotoPreview();
     bool DrawCenteredImage(const lv_img_dsc_t* photo);
 
@@ -135,6 +137,9 @@ private:
     int64_t preview_until_us_ = 0;
     std::unique_ptr<LvglImage> pending_boot_prompt_;
     bool boot_prompt_active_ = false;
+    std::unique_ptr<LvglImage> pending_wifi_strip_;
+    std::unique_ptr<LvglImage> wifi_strip_;  // Owned by the eye task between frames.
+    int64_t wifi_until_us_ = 0;
 
     // 预分配 DMA 双缓冲 (避免每帧 malloc)
     uint16_t* line_buf_[2] = {nullptr, nullptr};

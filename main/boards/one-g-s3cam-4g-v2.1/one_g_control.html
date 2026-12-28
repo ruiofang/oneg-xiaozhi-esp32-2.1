@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#eef2f5">
+<title>ONE-G · 手机遥控</title>
+<style>
+*{box-sizing:border-box}
+:root{font:16px/1.55 system-ui,"Microsoft YaHei",sans-serif;color:#132c40;background:#eef2f5;--teal:#00695e;--muted:#506578}
+body{margin:auto;max-width:540px;padding:20px 14px max(16px,env(safe-area-inset-bottom))}
+[hidden]{display:none!important}
+header,.row{display:flex;align-items:center;justify-content:space-between;gap:9px}
+header{margin:0 2px 16px}h1{font-size:20px;letter-spacing:.04em;margin:0}h1 span{font-size:15px;font-weight:500;color:var(--muted);margin-left:9px}
+#link{font-size:13px;color:#436078;padding:4px 10px;border-radius:20px;background:#dbe5ec}
+#link.online{background:#d1f5e6;color:#005d48}
+section,article{background:white;border:1px solid #dde5ea;border-radius:16px;padding:16px;margin-bottom:12px;box-shadow:0 3px 7px #18354a05}
+h2{font-size:17px;margin:0}p{margin:6px 0;font-size:14px;color:var(--muted)}
+button,input,select{font:inherit;accent-color:var(--teal);color:inherit}
+button{font-weight:600;cursor:pointer;min-height:46px;padding:8px 12px;background:#f0f5f7;border:1px solid #dbe5e9;border-radius:10px;touch-action:manipulation}
+button:disabled{color:#89959f;cursor:default}
+button.primary,button.held{background:var(--teal);color:white;border-color:var(--teal)}
+button.danger{background:#bb3544;color:#fff;border-color:#bb3544}
+button:focus-visible{outline:3px solid #4583d1;outline-offset:1px}
+button.hold{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+label{font-size:14px;color:var(--muted);display:block;margin:12px 0 6px}
+input{min-width:0;max-width:100%;width:100%}
+input[type=range]{display:block;margin:6px 0 10px;min-height:28px}
+input[type=password]{background:#f6f8fa;border:1px solid #b9cbd5;border-radius:10px;padding:10px;font-size:16px}
+input[type=color]{height:42px;background:white;border:1px solid #b9cbd5;border-radius:8px;padding:4px}
+select{width:100%;min-height:44px;border:1px solid #b9cbd5;border-radius:9px;background:white;padding:7px;margin-top:5px}
+.light-sample{height:10px;margin:10px 0;border-radius:8px;background:var(--lamp)}
+.light-sample[data-effect="1"]{background:linear-gradient(90deg,#ff3232,#ffce00,#2ecc55,#05cede,#365dff,#dc29f0,#ff3232,#ffce00,#2ecc55,#05cede,#365dff,#dc29f0,#ff3232) 100%/200% 100%;animation:spectrum 3.84s linear infinite}
+.light-sample[data-effect="2"]{animation:breathe 3.84s ease-in-out infinite}
+@keyframes spectrum{to{background-position:0}}
+@keyframes breathe{50%{opacity:.08}}
+@media(prefers-reduced-motion:reduce){.light-sample[data-effect]{animation:none}}
+.row>button{flex:1}
+output{font-size:15px;font-weight:650;color:var(--teal);font-variant-numeric:tabular-nums}
+#remote-views{padding:4px;border-radius:14px;background:#dce6eb;gap:4px;margin-bottom:12px}
+#remote-views button{background:none;color:#425c71;border:none;min-height:42px;font-size:15px}
+#remote-views [aria-pressed=true]{background:white;color:var(--teal);box-shadow:0 1px 4px #12334514}
+#car{padding:16px}
+#car p{margin:8px 0 0}
+#speed-label{font-size:24px}
+#speed{height:32px;margin:4px 0 0}
+#pad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+#pad button{padding:7px 0;min-height:clamp(66px,11vh,104px);font-size:14px;border-radius:14px}
+#pad b{display:block;font:600 26px/1.15 sans-serif;margin-bottom:3px}
+#pad b.arrow { width: 25px; height: 25px; font-size: 0; margin: 2px auto 6px; background: currentColor; transform: rotate(var(--turn)); clip-path: polygon(50% 3%,94% 47%,84% 57%,57% 30%,57% 96%,43% 96%,43% 30%,16% 57%,6% 47%); }
+#status{position:sticky;top:6px;z-index:2;display:block;min-height:40px;padding:9px 12px;background:#19364b;color:white;font-size:14px;border-radius:10px;margin-bottom:12px}
+#status.error{background:#982f3b}
+#disconnect{width:100%;font-size:14px;color:var(--muted)}
+#toys{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:12px}
+#connect,#pair{width:100%;margin-top:10px}
+#roles{font-size:13px;color:var(--muted)}
+article .row{margin-top:10px}
+article h2 span{font-size:13px;color:var(--muted);font-weight:500;margin-left:8px}
+@media(max-width:350px){body{padding:14px 8px}section,article{padding:12px}.row>button{padding:8px 5px}#pad button{font-size:13px}}
+@media(max-height:650px){
+ body{padding-top:7px}
+ header{margin-bottom:6px}
+ #status{margin-bottom:6px;min-height:34px;padding:6px 10px}
+ #remote-views{margin-bottom:6px}
+ #car{padding:10px}
+ #car p{margin-top:2px}
+ #pad{gap:5px;margin-top:6px}
+ #pad button{padding:3px 0}
+}
+@media(max-height:500px) and (min-width:560px){
+ body{max-width:780px;padding-top:3px}
+ header{margin-bottom:4px}
+ h1{font-size:16px}
+ #link{padding:1px 10px}
+ #remote-views{padding:2px}
+ #remote-views button{padding:2px 5px;min-height:36px}
+ #car{display:grid;grid-template-columns:2fr 3fr;gap:12px;padding:7px}
+ #pad{margin:0}
+ #pad button{min-height:56px;padding:1px}
+ #pad b{font-size:22px}
+ #pad b.arrow{margin:1px auto 3px}
+}
+</style>
+</head>
+<body>
+<header><h1>ONE-G<span>手机遥控</span></h1><span id="link">未连接</span></header>
+<div id="status" role="status" aria-live="polite">准备连接</div>
+<section id="login">
+  <form id="auth" hidden>
+    <h2>局域网遥控</h2>
+    <label for="pin">六位控制码</label>
+    <input id="pin" autocomplete="off" type="password" inputmode="numeric" required pattern="[1-9][0-9]{5}" maxlength="6" placeholder="在配网热点的玩偶舵机页设置">
+    <button id="connect" class="primary">连接设备</button>
+    <p>只在可信局域网使用。请用浏览器打开设备 IP 地址，HTTP 不加密。</p>
+  </form>
+  <div id="pair-panel" hidden>
+    <h2>蓝牙 BLE 串口遥控</h2>
+    <p>选择名称以 ONE-G- 开头的设备，按系统提示输入六位控制码。</p>
+    <button id="pair" class="primary">选择蓝牙设备</button>
+    <p id="bt-tip"></p>
+  </div>
+</section>
+<main hidden>
+  <nav id="remote-views" class="row" aria-label="遥控页面" hidden>
+    <button id="show-car" aria-controls="car">小车驾驶</button>
+    <button id="show-accessories" aria-controls="accessories">外设控制</button>
+  </nav>
+  <section id="car" aria-label="小车驾驶" hidden>
+    <div>
+      <div class="row"><h2 id="drive-type"></h2><output for="speed" id="speed-label"></output></div>
+      <div id="roles"></div>
+      <input id="speed" type="range" min="1" max="100" aria-label="本次行驶速度">
+      <p>按住行驶，松开停车。先架空试转。</p>
+    </div>
+    <div id="pad">
+      <button data-dir="FL"><b class="arrow" style="--turn:-45deg" aria-hidden="true">↖</b>左前</button><button data-dir="F"><b class="arrow" style="--turn:0deg" aria-hidden="true">↑</b>前进</button><button data-dir="FR"><b class="arrow" style="--turn:45deg" aria-hidden="true">↗</b>右前</button>
+      <button data-dir="L"><b>↺</b>原地左转</button><button id="stop" class="danger"><b>■</b>停车</button><button data-dir="R"><b>↻</b>原地右转</button>
+      <button data-dir="BL"><b class="arrow" style="--turn:-135deg" aria-hidden="true">↙</b>左后</button><button data-dir="B"><b class="arrow" style="--turn:180deg" aria-hidden="true">↓</b>后退</button><button data-dir="BR"><b class="arrow" style="--turn:135deg" aria-hidden="true">↘</b>右后</button>
+    </div>
+  </section>
+  <div id="accessories" hidden>
+  <section id="doll">
+    <h2>玩偶动作</h2>
+    <div id="toys">
+      <button data-motion="all">全身</button><button data-motion="center">回中</button>
+      <button data-motion="hands">双手</button><button data-motion="feet">双脚</button>
+    </div>
+  </section>
+  <div id="channels"></div>
+  </div>
+  <button id="disconnect">断开连接</button>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const main = document.querySelector('main');
+const prefix = '6e40000', suffix = '-b5a3-f393-e0a9-e50e24dcca9e';
+const serviceId = prefix+'1'+suffix;
+// The device only serves this page over LAN HTTP. The standalone copy is a BLE client.
+const ble = location.protocol!=='http:' || ['localhost','127.0.0.1','[::1]'].includes(location.hostname);
+let key = '', arm = '', device, rx, waiting, hold, busy = false, stopping = false;
+const decoder = new TextDecoder(), encoder = new TextEncoder();
+function status(text, error=false) {
+  if ($('status').textContent !== text) $('status').textContent = text;
+  $('status').classList.toggle('error',error);
+}
+$('auth').hidden=ble;
+$('pair-panel').hidden=!ble;
+$('pair').disabled=!isSecureContext || !navigator.bluetooth;
+$('bt-tip').textContent=$('pair').disabled ?
+  '当前页面不支持蓝牙。请在支持 Web Bluetooth 的浏览器中通过 HTTPS 或本机 localhost 打开此文件，也可以用通用 BLE 串口应用。' :
+  '请打开手机蓝牙。若连接被占用，请先断开其他客户端。';
+status(ble?'等待蓝牙连接':'设备地址 '+location.host);
+const messages={'ERR PIN':'控制码不正确','ERR WAIT':'尝试次数过多，请等待 30 秒','ERR LOGIN':'会话已失效，请重新连接',
+ 'ERR ARG':'通道用途或参数不匹配，请检查配置与角度限位','ERR BOARD':'扩展板未确认，请检查接线和固件',
+ 'ERR EXPIRED':'遥控超时，松开后再按','ERR BUSY':'设备忙，请稍后重试','ERR TIMEOUT':'扩展板响应超时'};
+async function post(path,body,headers,timeout=1500) {
+  const c = new AbortController();
+  const timer = setTimeout(()=>c.abort(),timeout);
+  try {
+    const r=await fetch(path,{method:'POST',body,headers,cache:'no-store',signal:c.signal,keepalive:body==='S'});
+    const text=await r.text();
+    if(text==='ERR LOGIN') offline();
+    if(!r.ok || text.startsWith('ERR')) throw Error(messages[text]||'设备拒绝指令');
+    return text;
+  } finally {clearTimeout(timer)}
+}
+function notify(event) {
+  const text=decoder.decode(event.target.value).trim();
+  if(!waiting) return;
+  const job=waiting;
+  if(!text.startsWith('ERR') && !text.startsWith(job.expected)) return;
+  waiting=null;
+  clearTimeout(job.timer);
+  if(text.startsWith('ERR')) job.reject(Error(messages[text]||text)); else job.resolve(text);
+}
+function bluetoothCommand(cmd, timeout) {
+  if(!rx || waiting) return Promise.reject(Error('蓝牙连接忙或已断开'));
+  return new Promise((resolve,reject)=>{
+    const op=cmd.split(' ')[0];
+    const job={resolve,reject,expected:op==='CFG'?'CFG ':op==='I'?'I ':'OK '+op};
+    function fail() {
+      if(waiting!==job) return;
+      waiting=null;
+      clearTimeout(job.timer);
+      reject(Error('未收到蓝牙确认'));
+    }
+    job.timer=setTimeout(fail,timeout);
+    waiting=job;
+    rx.writeValueWithResponse(encoder.encode(cmd)).catch(fail);
+  });
+}
+function send(cmd,timeout=1300) {
+  return ble?bluetoothCommand(cmd,timeout):
+    post('/command',cmd,{'X-ONE-G-Key':key,'X-Drive':arm},timeout);
+}
+function offline() {
+  if(hold) {clearTimeout(hold.timer);hold.button.classList.remove('held');hold=null}
+  if(waiting) {clearTimeout(waiting.timer);waiting.reject(Error('蓝牙已断开'));waiting=null}
+  if(device) device.removeEventListener('gattserverdisconnected',offline);
+  if(device?.gatt.connected) device.gatt.disconnect();
+  device=rx=null;
+  key=arm='';
+  $('link').className='';$('link').textContent='未连接';
+  $('login').hidden=false;main.hidden=true;
+  status('连接已断开，请重新连接');
+}
+async function connect() {
+  if(busy) return;
+  busy=true;
+  for(const el of document.querySelectorAll('#login button')) el.disabled=true;
+  try {
+    if(ble) {
+      status('等待选择设备和配对…');
+      device=await navigator.bluetooth.requestDevice({filters:[{services:[serviceId]}]});
+      device.addEventListener('gattserverdisconnected',offline);
+      const server=await device.gatt.connect();
+      const service=await server.getPrimaryService(serviceId);
+      const tx=await service.getCharacteristic(prefix+'3'+suffix);
+      rx=await service.getCharacteristic(prefix+'2'+suffix);
+      tx.addEventListener('characteristicvaluechanged',notify);
+      await tx.startNotifications();
+    } else {
+      key=await post('/session','',{'X-ONE-G-Pin':$('pin').value});
+      if(!/^[a-f0-9]{32}$/.test(key)) throw Error('请使用设备的局域网地址');
+      $('pin').value='';
+    }
+    const config=await send('CFG',ble?15000:1500);
+    const parsed=/^CFG ([PLRVBI]{4}) (\d{1,3})$/.exec(config);
+    if(!parsed) throw Error('设备配置无效');
+    render(parsed[1],Number(parsed[2]));
+    $('login').hidden=true;main.hidden=false;
+    $('link').textContent=ble?'蓝牙 BLE':'局域网';$('link').className='online';
+    status('已连接 · '+(ble?device.name||'ONE-G':location.host));
+  } catch(e) {
+    offline();status(e.message||'连接失败，请重新连接',true);
+  } finally {
+    busy=false;
+    $('pair').disabled=!isSecureContext || !navigator.bluetooth;
+    $('connect').disabled=false;
+  }
+}
+$('auth').onsubmit=e=>{e.preventDefault();connect()};
+$('pair').onclick=connect;
+async function operation(cmd,title) {
+  if(hold || stopping || busy) return;
+  busy=true;
+  try {
+    const text=await send(cmd);
+    if(text.startsWith('I ')) status('CH'+text[2]+' · '+(text.endsWith('0')?'低电平，按键按下':'高电平，按键松开'));
+    else status(title+' · 已确认');
+  } catch(e) {status(e.message,true)}
+  finally {busy=false}
+}
+async function stop(force=false) {
+  if((!force && !hold) || stopping || main.hidden) return;
+  stopping=true;
+  const active=hold;
+  hold=null;
+  if(active) {clearTimeout(active.timer);active.button.classList.remove('held')}
+  status('正在停车…');
+  arm='';
+  try {
+    // Let the current GATT write finish, never queue more movement behind it.
+    if(ble && active?.sending) await active.sending.catch(()=>{});
+    if(await send('S',900)!=='OK S') throw Error('stop');
+    status('扩展板已确认停车指令');
+  } catch(e) {status('停车未确认，请检查车辆和供电',true)}
+  finally {stopping=false}
+}
+function bind(button,getCommand) {
+  button.classList.add('hold');
+  button.oncontextmenu=e=>e.preventDefault();
+  async function begin(e) {
+    if(busy || hold || stopping || document.hidden || main.hidden || !button.getClientRects().length) return;
+    if(e.pointerId!==undefined) {
+      if(!e.isPrimary || e.button!==0) return;
+      e.preventDefault();
+      button.setPointerCapture(e.pointerId);
+    }
+    const active=hold={button,pointer:e.pointerId};
+    button.classList.add('held');
+    const releaseOnError=async()=>{
+      if(active!==hold) return;
+      await stop();
+      status('通信中断，请核对车辆状态后重试',true);
+    };
+    async function step() {
+      if(hold!==active) return;
+      try {
+        const cmd=getCommand();
+        active.sending=send(cmd,350);
+        const reply=await active.sending;
+        if(hold!==active) return;
+        if(reply!=='OK '+cmd[0]) throw Error('未确认');
+        status('已下发 '+button.textContent+' · 松开停车');
+        active.timer=setTimeout(step,120);
+      } catch(e) {await releaseOnError()}
+    }
+    if(!ble) {
+      try {
+        const token=await send('ARM',350);
+        if(hold!==active) return;
+        if(!/^\d+$/.test(token)) throw Error('未确认');
+        arm=token;
+      } catch(e) {await releaseOnError();return}
+    }
+    await step();
+  }
+  button.onpointerdown=begin;
+  const owns=e=>hold?.button===button && hold.pointer===e.pointerId;
+  for(const type of ['pointerup','pointercancel','lostpointercapture']) {
+    button.addEventListener(type,event=>{if(owns(event)) stop()});
+  }
+  button.onpointermove=e=>{
+    if(!owns(e)) return;
+    const r=button.getBoundingClientRect();
+    if(!e.buttons || e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom) stop();
+  };
+  button.onkeydown=e=>{if([' ','Enter'].includes(e.key)){e.preventDefault();if(!e.repeat)begin(e)}};
+  button.onkeyup=e=>{if(owns(e)&&[' ','Enter'].includes(e.key))stop()};
+  button.onblur=()=>{if(hold?.button===button)stop()};
+}
+window.onblur=()=>stop();
+window.onpagehide=()=>stop();
+document.onvisibilitychange=()=>{if(document.hidden)stop()};
+document.onkeydown=e=>{if(e.key==='Escape')stop()};
+$('stop').onclick=()=>stop(true);
+$('disconnect').onclick=async()=>{
+  if(hold)await stop();
+  if(!ble && key) {
+    // Expire the server key as well as the in-memory copy.
+    send('CLOSE').catch(()=>{});
+  }
+  offline();
+};
+$('speed').oninput=()=>{$('speed-label').textContent=$('speed').value+'%'};
+for(const b of document.querySelectorAll('[data-dir]')) bind(b,()=> 'D '+b.dataset.dir+' '+$('speed').value);
+for(const b of document.querySelectorAll('[data-motion]')) b.onclick=()=>operation('M '+b.dataset.motion,b.textContent);
+function selectView(driving) {
+  if(hold)stop();
+  $('car').hidden=!driving;
+  $('accessories').hidden=driving;
+  $('show-car').setAttribute('aria-pressed',String(driving));
+  $('show-accessories').setAttribute('aria-pressed',String(!driving));
+  window.scrollTo(0,0);
+}
+$('show-car').onclick=()=>selectView(true);
+$('show-accessories').onclick=()=>selectView(false);
+function render(modes,speed) {
+  const wheels=side=>Array.from(modes,(m,i)=>m===side?'CH'+(i+1):'').filter(Boolean);
+  const left=wheels('L'), right=wheels('R');
+  if(speed>100 || (speed && (!left.length || left.length!==right.length))) throw Error('小车参数无效，请重新配置左右轮');
+  $('remote-views').hidden=!speed || !/[^LR]/.test(modes);
+  $('drive-type').textContent=left.length===2?'四轮差速':'两轮差速';
+  $('roles').textContent='左轮 '+left.join('、')+'　右轮 '+right.join('、');
+  selectView(!!speed);
+  $('speed').value=speed || 25;
+  $('speed').oninput();
+  $('doll').hidden=!modes.includes('P');
+  $('channels').replaceChildren();
+  Array.from(modes).forEach((mode,i)=>{
+    if(mode==='L' || mode==='R')return;
+    const ch=i+1;
+    const panel=document.createElement('article');
+    const name={P:'定位舵机',B:'WS2812 灯带',I:'开关输入',V:'360° 连续旋转'}[mode];
+    const title=document.createElement('h2');
+    title.textContent=name;
+    const id=document.createElement('span');
+    id.textContent='CH'+ch+' · P2'+i;
+    title.append(id);
+    panel.append(title);
+    const controls=document.createElement('div');
+    controls.className='row';
+    function button(text,command,primary=false) {
+      const b=document.createElement('button');
+      b.textContent=text;
+      if(command) b.onclick=()=>operation(command(),'CH'+ch+' '+text);
+      if(primary)b.className='primary';
+      controls.append(b);
+      return b;
+    }
+    function range(text,unit,value,min) {
+      const caption=document.createElement('label'), slider=document.createElement('input'), output=document.createElement('output');
+      slider.type='range';slider.min=min;slider.max=unit==='°'?90:100;slider.value=value;
+      slider.oninput=()=>output.textContent=slider.value+unit;
+      slider.oninput();
+      caption.append(text+' ',output,slider);
+      panel.append(caption);
+      return slider;
+    }
+    if(mode==='P'){
+      const slider=range('目标角度','°',0,-90);
+      button('回中',()=>{slider.value=0;slider.oninput();return 'A '+ch+' 0'});
+      button('执行',()=> 'A '+ch+' '+slider.value,true);
+    }else if(mode==='B'){
+      const caption=document.createElement('label'), effect=document.createElement('select');
+      ['单色常亮','流动彩虹','呼吸灯'].forEach((name,i)=>effect.add(new Option(name,i)));
+      caption.append('灯光模式',effect);panel.append(caption);
+      const color=document.createElement('input');
+      color.type='color';color.value='#ff8000';color.setAttribute('aria-label','灯光颜色');
+      const sample=document.createElement('div');
+      sample.className='light-sample';
+      sample.title='灯效示意，实际效果以灯带为准';
+      panel.append(color,sample);
+      effect.onchange=color.oninput=()=>{
+        color.hidden=effect.value==='1';
+        sample.dataset.effect=effect.value;
+        sample.style.setProperty('--lamp',color.value);
+      };
+      effect.onchange();
+      const bright=range('最高亮度','%',10,0);
+      button('关灯',()=> 'L '+ch+' 000000 0');
+      button('点亮',()=> 'L '+ch+' '+color.value.slice(1)+' '+bright.value+(effect.value==='0'?'':' '+effect.value),true);
+    }else if(mode==='I'){
+      button('读取电平',()=> 'I '+ch);
+    }else{
+      const speed=range('转速','%',15,1);
+      bind(button('反转'),()=> 'V '+ch+' -'+speed.value);
+      button('停车').onclick=()=>stop(true);
+      bind(button('正转'),()=> 'V '+ch+' '+speed.value);
+    }
+    panel.append(controls);$('channels').append(panel);
+  });
+}
+</script>
+</body>
+</html>

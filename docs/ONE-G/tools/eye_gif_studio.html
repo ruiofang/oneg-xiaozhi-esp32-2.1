@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ONE-G 猫眼 GIF v1.1.0</title>
+  <title>ONE-G 猫眼 GIF v1.2.1</title>
   <style>
     :root {
       color-scheme: dark;
@@ -17,26 +17,47 @@
     }
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--bg); color: var(--text); }
-    main { max-width: 1160px; margin: auto; padding: 32px clamp(14px, 4vw, 48px) 40px; }
-    header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 20px; margin-bottom: 24px; }
+    main { max-width: 1190px; margin: auto; padding: 20px clamp(14px, 3vw, 42px) 40px; }
+    header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 20px; margin-bottom: 16px; }
     h1 { margin: 0; font-size: clamp(1.6rem, 4vw, 2.35rem); letter-spacing: -.03em; }
     h2 { margin: 0; font-size: 1.02rem; font-weight: 650; }
     .muted, output { color: var(--muted); font-size: .86rem; }
     .grid { display: grid; grid-template-columns: minmax(0, .94fr) minmax(0, 1.06fr); align-items: start; gap: 18px; }
     .panel { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
-    .preview { position: sticky; top: 16px; padding: 16px; }
+    .preview { position: sticky; top: 10px; padding: 16px; }
     .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .between { justify-content: space-between; }
     .stage {
-      display: grid; place-items: center; margin: 12px 0;
-      padding: 14px; border: 1px solid #2d3a36; border-radius: 12px; background: #0c1513;
+      display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; margin: 12px 0 10px;
+      padding: 14px; border: 1px solid #33453f; border-radius: 12px;
+      background: radial-gradient(#263c34 1px, transparent 1px) center/14px 14px #0c1513;
     }
-    canvas {
-      width: min(100%, 352px); height: auto;
-      display: block; border: 1px solid #54645e; background: #000;
+    .display {
+      position: relative; width: min(100%, 408px, calc(var(--ratio, 1) * clamp(208px, 34vh, 350px)));
+      box-shadow: 0 0 0 1px #70877f, 0 4px 15px #0006; overflow: hidden; background: black;
     }
-    canvas.round { border-radius: 50%; }
-    .screen-field { margin-top: 8px; }
+    .display.round, #frame-guide.round { border-radius: 50%; }
+    canvas { width: 100%; height: auto; display: block; }
+    #frame-guide { position: absolute; pointer-events: none; border: 1px dashed #a1ebc8; box-shadow: 0 0 0 1px #0d322da6; }
+    .fields.display-fields { grid-template-columns: minmax(0, 1.8fr) minmax(116px, 1fr); }
+    #frame-tools { margin: 12px 0; padding: 12px 0; border-block: 1px solid var(--line); }
+    #scale-value {
+      display: inline-block; min-width: 3em; margin-left: 6px; color: var(--mint);
+      font-size: 1rem; font-weight: 650; font-variant-numeric: tabular-nums;
+    }
+    .scale-row { display: grid; grid-template-columns: auto minmax(60px, 1fr) auto; align-items: center; gap: 10px; }
+    .scale-row label { font-size: .9rem; white-space: nowrap; }
+    .mini { min-height: 29px; font-size: .8rem; padding: 3px 9px; }
+    #scale-reset { background: transparent; }
+    #frame-details { margin-top: 7px; font-size: .81rem; line-height: 1.6; color: var(--muted); }
+    #frame-details summary { cursor: pointer; }
+    #frame-details summary::marker { color: var(--mint); }
+    #frame-size { color: var(--text); font-variant-numeric: tabular-nums; }
+    #frame-margins { font-variant-numeric: tabular-nums; }
+    #screen-hint, #usb-hint { font-size: .8rem; margin: 8px 0 0; line-height: 1.5; }
+    @media (max-height: 950px), (max-width: 940px) {
+      .preview { position: static; }
+    }
     .transport { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
     .transport output { min-width: 4em; text-align: right; font-variant-numeric: tabular-nums; }
     .editor { padding: 16px; }
@@ -53,7 +74,7 @@
     }
     button { cursor: pointer; white-space: nowrap; }
     button:hover { background: #374943; }
-    button:disabled { cursor: wait; opacity: .68; }
+    button:disabled, input:disabled { cursor: default; opacity: .6; }
     button.primary { background: var(--mint); color: #0d2b1d; border-color: var(--mint); font-weight: 700; }
     button.primary:hover { background: #c0f6da; }
     :focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
@@ -61,18 +82,28 @@
     .swatches { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
     .swatches label { display: grid; gap: 4px; font-size: .83rem; }
     input[type=color] { width: 100%; height: 30px; padding: 2px; border: 1px solid #4a5b54; border-radius: 6px; background: #26322f; cursor: pointer; }
-    .save { margin-top: 14px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
-    .status { margin: 8px 0 0; min-height: 1.3em; font-size: .82rem; }
+    .save { margin-top: 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; align-items: center; }
+    .save .row { grid-column: 1/-1; font-size: .86rem; }
+    #device-size-option { color: var(--muted); font-size: .8rem; }
+    .status { margin: 8px 0 0; min-height: 1.3em; font-size: .82rem; overflow-wrap: anywhere; }
     .status[data-error=true] { color: #ffc6b1; }
     .settings { margin-top: 8px; }
     .settings button:not(.primary), #reset { background: transparent; font-size: .83rem; }
+    .art-angle { display: flex; gap: 6px; align-items: center; font-size: .83rem; color: var(--muted); }
+    #art-rotation { font-size: .83rem; }
     .settings button:not(.primary):hover, #reset:hover { background: #374943; }
+    @media (min-width: 681px) and (max-width: 940px), (max-width: 440px) {
+      .fields.display-fields { grid-template-columns: minmax(0, 1fr); }
+      .scale-row { grid-template-columns: 1fr auto; }
+      #scale { grid-row: 2; grid-column: 1/-1; }
+      .preview, .editor { padding: 12px; }
+    }
     @media (max-width: 680px) {
       main { padding-top: 18px; }
       header { margin-bottom: 14px; }
       .grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
       .preview { position: static; }
-      canvas { width: min(100%, 280px); }
+      .stage { padding: 10px; }
     }
   </style>
 </head>
@@ -80,32 +111,67 @@
 <main>
   <header>
     <h1>ONE-G 猫眼 GIF</h1>
-    <span class="muted">v1.1.0 · 更新于 <time datetime="2026-12-14">2026-12-14</time></span>
+    <span class="muted">v1.2.1 · 更新于 <time datetime="2026-12-28">2026-12-28</time></span>
   </header>
   <div class="grid">
     <section class="panel preview" aria-labelledby="preview-title">
       <div class="row between">
         <h2 id="preview-title">实时预览</h2>
-        <label class="check"><input id="round" type="checkbox" checked> 圆屏遮罩</label>
+        <div class="row">
+          <label class="check" title="仅切换屏幕外形预览"><input id="round" type="checkbox" checked> 圆屏预览</label>
+          <label class="check" title="仅在预览中显示画面边界"><input id="guide" type="checkbox" checked> 留边线</label>
+        </div>
       </div>
-      <label class="field screen-field" for="screen">屏幕规格
+      <div class="fields display-fields">
+      <label class="field" for="screen">屏幕规格
         <select id="screen">
           <option value="gc9d01" selected>GC9D01 圆屏 · 160 × 160（出厂）</option>
           <option value="gc9a01">GC9A01 圆屏 · 240 × 240</option>
           <option value="st7789-square">ST7789 方屏 · 240 × 240</option>
           <option value="st7789-portrait">ST7789 竖屏 · 240 × 320</option>
+          <option value="st7789-landscape">ST7789 横屏 · 320 × 240</option>
         </select>
       </label>
-      <label class="field screen-field" for="rotation">屏幕旋转
-        <select id="rotation">
+      <label class="field" for="rotation">屏幕旋转
+        <select id="rotation" title="匹配主控硬件设置，表情保持正立" aria-describedby="screen-hint">
           <option value="0" selected>0°</option>
-          <option value="90">90° 顺时针</option>
+          <option value="90">90°</option>
           <option value="180">180°</option>
-          <option value="270">270° 顺时针</option>
+          <option value="270">270°</option>
         </select>
       </label>
+      </div>
+      <p id="screen-hint" class="muted" hidden></p>
       <div class="stage">
-        <canvas id="preview" class="round" width="160" height="160" role="img" aria-label="猫眼动画预览"></canvas>
+        <div class="display round" id="display">
+          <canvas id="preview" width="160" height="160" role="img" aria-label="猫眼动画预览"></canvas>
+          <div id="frame-guide" aria-hidden="true" hidden></div>
+        </div>
+      </div>
+      <div id="frame-tools">
+        <div class="scale-row">
+          <label for="scale">画面缩放<output id="scale-value" for="scale">100%</output></label>
+          <input type="range" id="scale" min="50" max="100" step="1" value="100">
+          <div class="row">
+            <button id="inset" class="mini" type="button" title="居中缩至 90%，每侧留出约 5%">每边 5%</button>
+            <button id="scale-reset" class="mini" type="button">还原</button>
+          </div>
+        </div>
+        <details id="frame-details">
+          <summary>位置微调　<span id="frame-size"></span></summary>
+          <div class="fields">
+            <label class="field"><span class="row between">水平偏移<output id="offset-x-value" for="offset-x"></output></span>
+              <input type="range" id="offset-x" min="0" max="0" step="1" value="0">
+            </label>
+            <label class="field"><span class="row between">垂直偏移<output id="offset-y-value" for="offset-y"></output></span>
+              <input type="range" id="offset-y" min="0" max="0" step="1" value="0">
+            </label>
+          </div>
+          <div class="row between settings">
+            <span id="frame-margins"></span>
+            <button type="button" class="mini" id="center">居中</button>
+          </div>
+        </details>
       </div>
       <div class="transport" id="transport">
         <button id="play" type="button">暂停</button>
@@ -116,11 +182,23 @@
         <button id="import-image" type="button">导入 GIF / PNG</button>
         <button id="template-mode" type="button" hidden>返回模板</button>
         <input id="image-file" type="file" accept=".gif,.png,image/gif,image/png" hidden>
+        <label class="art-angle" for="art-rotation" title="仅在原图方向有误时使用，屏幕宽高保持不变">素材旋转
+          <select id="art-rotation">
+            <option value="0" selected>0° 原方向</option>
+            <option value="90">90° 顺时针</option>
+            <option value="180">180°</option>
+            <option value="270">270° 顺时针</option>
+          </select>
+        </label>
       </div>
       <div class="save">
-        <label class="field" for="filename">GIF 文件名
-          <input id="filename" type="text" value="cat_eye_neutral" maxlength="64" spellcheck="false">
-        </label>
+        <div class="row between">
+          <label for="filename">GIF 文件名</label>
+          <label class="check" id="device-size-option" hidden title="下载用于 V2.1 固件的资源。USB 写入时自动适配。">
+            <input id="device-size" type="checkbox"><span id="device-size-label"></span>
+          </label>
+        </div>
+        <input id="filename" type="text" value="cat_eye_neutral" maxlength="64" spellcheck="false">
         <button class="primary" id="download" type="button">下载 GIF</button>
       </div>
       <p id="status" class="muted status" role="status"></p>
@@ -219,16 +297,24 @@
       <div id="import-details" class="section" hidden>
         <h2>图片转换</h2>
         <p class="muted" id="import-summary"></p>
-        <p class="muted">等比缩放至所选屏幕分辨率，留白和透明区域填黑。</p>
+        <p class="muted">保持原图比例，透明区和留边填黑。缩放和偏移应用到每一帧，留边线仅供预览。</p>
       </div>
       <div class="section" id="usb-section">
         <h2>写入 ESP32-S3</h2>
-        <p class="muted" id="usb-offline">使用「ONE-G 猫眼 GIF」桌面应用写入设备。</p>
+        <p class="muted" id="usb-offline">直接打开 HTML 可制作和下载。写入设备请用桌面应用，或运行 eye_gif_usb.py 并打开它提供的本机网址。</p>
         <div id="usb-controls" hidden>
           <div class="fields">
             <label class="field">USB 设备<select id="usb-device"></select></label>
             <label class="field">替换表情<select id="usb-target"></select></label>
           </div>
+          <label class="field settings">设备屏幕数量
+            <select id="usb-layout">
+              <option value="" id="follow-layout">跟随模板</option>
+              <option value="dual">单屏（一块屏幕）</option>
+              <option value="single">双屏（两块屏幕并联）</option>
+            </select>
+          </label>
+          <p id="usb-hint" class="muted"></p>
           <div class="row settings">
             <button id="usb-refresh" type="button">刷新设备</button>
             <button class="primary" id="usb-flash" type="button">写入表情</button>
@@ -243,7 +329,6 @@
             </div>
             <p class="muted">备份或烧写整个资源分区，包括猫眼 GIF、字体和语音模型。请使用与设备固件匹配的资源 BIN。</p>
           </div>
-          <p class="muted">单个表情使用 160 × 160 GIF 写入设备。旋转应用于预览和生成的 GIF。设备 LCD 方向可在设备配网页的「硬件设置」调整。</p>
           <p class="status muted" id="usb-status" role="status"></p>
         </div>
       </div>
@@ -260,19 +345,53 @@ const SCREENS = Object.freeze({
     gc9a01: {width: 240, height: 240, round: true},
     'st7789-square': {width: 240, height: 240, round: false},
     'st7789-portrait': {width: 240, height: 320, round: false},
+    'st7789-landscape': {width: 320, height: 240, round: false},
 });
 const ROTATIONS = [0, 90, 180, 270];
-const selectedRotation = () => Number($('rotation').value);
-const selectedScreen = () => orientedScreen(SCREENS[$('screen').value], selectedRotation());
-
-function orientedScreen(screen, rotation) {
-    const swap = rotation % 180 !== 0;
-    return {
-        width: swap ? screen.height : screen.width,
-        height: swap ? screen.width : screen.height,
-        round: screen.round, rotation,
-    };
+// The LCD driver already applies the mounting angle. Use it to select the
+// logical canvas, never to rotate the pixels sent to the GIF decoder.
+function screenAtAngle(name, screenRotation) {
+    if (SCREENS[name].width === SCREENS[name].height) return name;
+    return screenRotation % 180 ? 'st7789-landscape' : 'st7789-portrait';
 }
+
+const activeScreen = () => ({...SCREENS[currentScreen], artRotation: currentArtRotation});
+
+// The V2.1 player centres each GIF and scales it by LCD short side / 160.
+// Preserve that scale on both axes, including the long side of the ST7789.
+function deviceSize(screen) {
+    const k = DESIGN_SIZE / Math.min(screen.width, screen.height);
+    return {...screen, width: Math.round(screen.width * k), height: Math.round(screen.height * k)};
+}
+
+function frameBox(screen, framing) {
+    const mx = Math.round(screen.width * (100 - framing.scale) / 200);
+    const my = Math.round(screen.height * (100 - framing.scale) / 200);
+    const round = screen.round && framing.scale < 100;
+    // A shifted circular picture must still fit inside the physical bezel.
+    const dx = clamp(framing.offsetX, -mx, mx);
+    const limitY = round ? Math.floor(Math.sqrt(my * my - dx * dx)) : my;
+    const dy = clamp(framing.offsetY, -limitY, limitY);
+    const limitX = round ? Math.floor(Math.sqrt(mx * mx - dy * dy)) : mx;
+    return {x: mx + dx, y: my + dy, width: screen.width - 2 * mx, height: screen.height - 2 * my,
+        right: mx - dx, bottom: my - dy, limitX, limitY, dx, dy, round};
+}
+
+function deviceBox(screen, box, size) {
+    // Project both edges separately so centred artwork stays centred.
+    const sx = size.width / screen.width, sy = size.height / screen.height;
+    const x = Math.round(box.x * sx), y = Math.round(box.y * sy);
+    return {x, y, round: box.round, width: size.width - x - Math.round(box.right * sx),
+        height: size.height - y - Math.round(box.bottom * sy)};
+}
+
+function clipFrame(ctx, {x, y, width, height, round}) {
+    ctx.beginPath();
+    if (round) ctx.ellipse(x + width / 2, y + height / 2, width / 2, height / 2, 0, 0, 2 * Math.PI);
+    else ctx.rect(x, y, width, height);
+    ctx.clip();
+}
+
 const TAU = Math.PI * 2;
 const SETTINGS_FORMAT = 'one-g-cat-eye-gif';
 const $ = id => document.getElementById(id);
@@ -529,18 +648,26 @@ function drawEye(ctx, state, seconds, right) {
     drawAccent(ctx, state, x, y, width, height, side, animation * 2);
 }
 
-function drawFrame(canvas, ctx, state, seconds, rotation) {
-    const side = Math.min(canvas.width, canvas.height);
-    const scale = side / DESIGN_SIZE;
-    ctx.resetTransform();
-    ctx.fillStyle = state.background;
+function drawFrame(canvas, ctx, state, seconds, artRotation, box) {
+    const sideways = artRotation % 180 !== 0;
+    const w = sideways ? box.height : box.width, h = sideways ? box.width : box.height;
+    // A pair of upright eyes can use a wide stage without stretching either
+    // eye. Keep the original square proportions for one eye or a tall canvas.
+    const designHeight = state.layout === 'dual' && w > h ? 120 : DESIGN_SIZE;
+    const scale = Math.min(w / DESIGN_SIZE, h / designHeight);
+    ctx.save();
+    ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.translate(canvas.width / 2, canvas.height / 2);
-    ctx.rotate(rotation * Math.PI / 180);
+    clipFrame(ctx, box);
+    ctx.fillStyle = state.background;
+    ctx.fillRect(box.x, box.y, box.width, box.height);
+    ctx.translate(box.x + box.width / 2, box.y + box.height / 2);
+    ctx.rotate(artRotation * Math.PI / 180);
     ctx.scale(scale, scale);
     ctx.translate(-DESIGN_SIZE / 2, -DESIGN_SIZE / 2);
     drawEye(ctx, state, seconds, false);
     if (state.layout === 'dual') drawEye(ctx, state, seconds, true);
+    ctx.restore();
 }
 
 // GIF89a with a shared palette and transparent delta pixels. This also works
@@ -569,20 +696,27 @@ function colorBox(colors) {
     return {colors, weight, channel, score: ranges[channel] * Math.sqrt(weight)};
 }
 
-function makePalette(frames, background) {
+async function makePalette(frameAt, count, background, keepBlack, report) {
     const counts = new Map();
-    const stride = frames.length <= 120 ? 4 : 16;
-    for (let i = 0; i < frames.length; i++) {
-        const frame = frames[i];
+    const stride = count <= 120 ? 4 : 16;
+    for (let i = 0; i < count; i++) {
+        const frame = frameAt(i);
         for (let offset = (i * 4) % stride; offset < frame.length; offset += stride) {
             const color = rgb(frame, offset);
-            if (color !== background) counts.set(color, (counts.get(color) || 0) + 1);
+            if (color !== background && !(keepBlack && color === 0))
+                counts.set(color, (counts.get(color) || 0) + 1);
+        }
+        if (i % 8 === 0) {
+            report(Math.round(40 * i / count));
+            await nextTask();
         }
     }
     const colors = Array.from(counts, ([color, count]) =>
         [color >> 16, (color >> 8) & 255, color & 255, count]);
     const boxes = colors.length ? [colorBox(colors)] : [];
-    while (boxes.length < PALETTE_SIZE - 2) {
+    const palette = [[background >> 16, (background >> 8) & 255, background & 255]];
+    if (keepBlack && background !== 0) palette.push([0, 0, 0]);
+    while (boxes.length < TRANSPARENT_INDEX - palette.length) {
         const index = boxes.reduce((best, box, i) =>
             box.score > (best < 0 ? 0 : boxes[best].score) ? i : best, -1);
         if (index === -1) break;
@@ -595,7 +729,6 @@ function makePalette(frames, background) {
         }
         boxes.splice(index, 1, colorBox(colors.slice(0, split)), colorBox(colors.slice(split)));
     }
-    const palette = [[background >> 16, (background >> 8) & 255, background & 255]];
     for (const {colors, weight} of boxes) {
         const sums = [0, 0, 0];
         for (const [r, g, b, count] of colors) {
@@ -739,7 +872,7 @@ async function decodeImport(file, size, report) {
     }
     const canvas = frameCanvas(size);
     const ctx = canvas.getContext('2d', {alpha: false, willReadFrequently: true});
-    const swap = size.rotation % 180 !== 0;
+    const swap = size.artRotation % 180 !== 0;
     const scale = Math.min((swap ? size.height : size.width) / width,
         (swap ? size.width : size.height) / height);
     const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
@@ -748,7 +881,7 @@ async function decodeImport(file, size, report) {
         ctx.fillRect(0, 0, size.width, size.height);
         ctx.save();
         ctx.translate(size.width / 2, size.height / 2);
-        ctx.rotate(size.rotation * Math.PI / 180);
+        ctx.rotate(size.artRotation * Math.PI / 180);
         ctx.drawImage(image, -w / 2, -h / 2, w, h);
         ctx.restore();
         return ctx.getImageData(0, 0, size.width, size.height).data;
@@ -800,30 +933,52 @@ async function decodeImport(file, size, report) {
     }
 }
 
-async function encodeGif(state, size, report, clip = imported) {
-    if (clip) return encodeFrames(clip.frames, clip.delays, size, 0, report);
-    const frameCount = Math.round(state.duration * state.fps);
-    const canvas = frameCanvas(size);
-    const ctx = canvas.getContext('2d', {alpha: false, willReadFrequently: true});
-    const frames = [];
-    const background = Number.parseInt(state.background.slice(1), 16);
-
-    for (let i = 0; i < frameCount; i++) {
-        drawFrame(canvas, ctx, state, i / state.fps, size.rotation);
-        frames.push(ctx.getImageData(0, 0, size.width, size.height).data);
-        if (i % 8 === 0) {
-            report(Math.round(50 * i / frameCount));
-            await nextTask();
-        }
+function drawImported(ctx, source, pixels, box) {
+    const frame = new ImageData(pixels, source.width, source.height);
+    if (source.width === box.width && source.height === box.height && !box.x && !box.y) {
+        ctx.putImageData(frame, 0, 0);
+        return;
     }
-
-    const delay = Math.round(100 / state.fps);
-    return encodeFrames(frames, new Array(frameCount).fill(delay), size, background,
-        progress => report(50 + Math.round(progress / 2)));
+    // Always read the original fitted frame. Moving the slider never resamples
+    // the result of a previous edit or requires decoding the GIF again.
+    source.getContext('2d', {alpha: false}).putImageData(frame, 0, 0);
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    ctx.save();
+    if (box.round) clipFrame(ctx, box);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(source, box.x, box.y, box.width, box.height);
+    ctx.restore();
 }
 
-async function encodeFrames(frames, delays, {width, height}, background, report) {
-    const palette = makePalette(frames, background);
+async function encodeGif(state, screen, report, forDevice = false) {
+    const clip = imported;
+    const size = forDevice ? deviceSize(screen) : screen;
+    const frame = frameBox(screen, framing);
+    const box = forDevice ? deviceBox(screen, frame, size) : frame;
+    const canvas = frameCanvas(size);
+    const ctx = canvas.getContext('2d', {alpha: false, willReadFrequently: true});
+    const source = clip ? frameCanvas(screen) : null;
+    const background = clip ? 0 : Number.parseInt(state.background.slice(1), 16);
+    const inset = box.width !== size.width || box.height !== size.height;
+    // Run the same paint operation for palette sampling and delta encoding.
+    // Keep one scratch frame instead of another full 600-frame animation.
+    const frameAt = i => {
+        if (clip) {
+            if (!inset && screen.width === size.width && screen.height === size.height) return clip.frames[i];
+            drawImported(ctx, source, clip.frames[i], box);
+        } else {
+            drawFrame(canvas, ctx, state, i / state.fps, size.artRotation, box);
+        }
+        return ctx.getImageData(0, 0, size.width, size.height).data;
+    };
+    const delays = clip ? clip.delays :
+        new Array(Math.round(state.duration * state.fps)).fill(Math.round(100 / state.fps));
+    return encodeFrames(frameAt, delays, size, background, inset, report);
+}
+
+async function encodeFrames(frameAt, delays, {width, height}, background, inset, report) {
+    const palette = await makePalette(frameAt, delays.length, background, inset, report);
     const cache = new Map([[background, 0]]);
     const bytes = [];
     const word = value => bytes.push(value & 255, value >> 8);
@@ -839,8 +994,8 @@ async function encodeFrames(frames, delays, {width, height}, background, report)
     bytes.push(3, 1, 0, 0, 0); // Loop forever.
 
     let previous = null;
-    for (let i = 0; i < frames.length; i++) {
-        const indices = indexFrame(frames[i], palette, cache);
+    for (let i = 0; i < delays.length; i++) {
+        const indices = indexFrame(frameAt(i), palette, cache);
         const {x, y, w, h, pixels} = deltaRectangle(indices, previous, width, height);
 
         bytes.push(0x21, 0xf9, 4, previous ? 5 : 4);
@@ -856,7 +1011,7 @@ async function encodeFrames(frames, delays, {width, height}, background, report)
         bytes.push(0);
         previous = indices;
         if (i % 8 === 0) {
-            report(Math.round(100 * i / frames.length));
+            report(40 + Math.round(60 * i / delays.length));
             await nextTask();
         }
     }
@@ -867,9 +1022,11 @@ async function encodeFrames(frames, delays, {width, height}, background, report)
 }
 
 const preview = $('preview');
-const previewContext = preview.getContext('2d', {alpha: false});
+const previewContext = preview.getContext('2d', {alpha: false, willReadFrequently: true});
 const controls = Object.create(null);
 let state = {...DEFAULTS};
+let framing = {scale: 100, offsetX: 0, offsetY: 0};
+let previewSource;
 let imported = null;
 let importedFile = null;
 let templateName = '';
@@ -881,6 +1038,7 @@ let frameRequest = 0;
 
 function updatePreview(now) {
     const duration = imported?.duration ?? state.duration;
+    const box = frameBox(activeScreen(), framing);
     const moving = playing && imported?.format !== 'PNG';
     if (moving && lastFrameTime !== null) {
         position = (position + (now - lastFrameTime) / 1000) % duration;
@@ -889,10 +1047,10 @@ function updatePreview(now) {
     if (imported) {
         const index = imported.ends.findIndex(end => end > position);
         const pixels = imported.frames[index === -1 ? imported.frames.length - 1 : index];
-        previewContext.putImageData(new ImageData(pixels, preview.width, preview.height), 0, 0);
+        drawImported(previewContext, previewSource, pixels, box);
     } else {
         const frame = Math.floor(position * state.fps) / state.fps;
-        drawFrame(preview, previewContext, state, frame, currentRotation);
+        drawFrame(preview, previewContext, state, frame, currentArtRotation, box);
     }
     $('seek').value = Math.round(position / duration * 1000);
     $('time').value = position.toFixed(2) + ' 秒';
@@ -915,9 +1073,12 @@ function setUsbStatus(text, error = false) {
 
 function setBusy(value) {
     busy = value;
-    for (const id of ['screen', 'rotation', 'download', 'import-image', 'template-mode', 'open-settings', 'usb-refresh', 'usb-device', 'usb-target']) {
+    for (const id of ['screen', 'rotation', 'art-rotation', 'scale', 'scale-reset', 'center', 'inset', 'download',
+        'import-image', 'template-mode', 'save-settings', 'open-settings', 'usb-refresh', 'usb-device',
+        'usb-target', 'usb-layout', 'layout', 'device-size']) {
         $(id).disabled = busy;
     }
+    updateFraming();
     updateUsbButtons();
 }
 
@@ -928,18 +1089,89 @@ function updateUsbButtons() {
     }
 }
 
-function applyScreen() {
-    const {width, height, round} = selectedScreen();
-    preview.width = width;
-    preview.height = height;
-    $('round').checked = round;
-    preview.classList.toggle('round', round);
-    $('round').disabled = width !== height;
+function updateFraming() {
+    const screen = activeScreen();
+    const b = frameBox(screen, framing);
+    framing.offsetX = b.dx;
+    framing.offsetY = b.dy;
+    $('scale').value = framing.scale;
+    $('scale-value').value = framing.scale + '%';
+    for (const [id, limit, value] of [['offset-x', b.limitX, b.dx], ['offset-y', b.limitY, b.dy]]) {
+        const slider = $(id);
+        slider.min = -limit;
+        slider.max = limit;
+        slider.disabled = busy || !limit;
+        slider.value = value;
+        $(id + '-value').value = (value > 0 ? '+' : '') + value + ' px';
+    }
+    $('frame-size').textContent = b.width + ' × ' + b.height + ' px';
+    $('frame-margins').textContent = framing.scale === 100 ? '先缩小画面，再调整位置。' :
+        '留黑（像素）　左 ' + b.x + '　右 ' + b.right + '　上 ' + b.y + '　下 ' + b.bottom;
+    const guide = $('frame-guide');
+    guide.classList.toggle('round', b.round);
+    guide.hidden = !$('guide').checked || framing.scale === 100;
+    guide.style.inset = [b.y / screen.height, b.right / screen.width, b.bottom / screen.height, b.x / screen.width]
+        .map(value => value * 100 + '%').join(' ');
     redraw();
 }
 
+function setFraming(scale, offsetX = 0, offsetY = 0) {
+    framing = {scale, offsetX, offsetY};
+    updateFraming();
+}
+
+$('scale').oninput = () => setFraming($('scale').valueAsNumber, framing.offsetX, framing.offsetY);
+$('inset').onclick = () => setFraming(90);
+$('scale-reset').onclick = () => setFraming(100);
+$('center').onclick = () => setFraming(framing.scale);
+$('offset-x').oninput = () => setFraming(framing.scale, $('offset-x').valueAsNumber, framing.offsetY);
+$('offset-y').oninput = () => setFraming(framing.scale, framing.offsetX, $('offset-y').valueAsNumber);
+$('guide').onchange = updateFraming;
+
+function usbLayout() {
+    return $('usb-layout').value || state.layout;
+}
+
+function layoutName(layout) {
+    return layout === 'dual' ? '单屏' : '双屏并联';
+}
+
+function updateUsbHint() {
+    const size = deviceSize(activeScreen());
+    $('follow-layout').textContent = (imported ? '沿用当前布局 · ' : '跟随模板 · ') + layoutName(state.layout);
+    $('usb-hint').textContent = '将写入' + layoutName(usbLayout()) + '资源，设备用 GIF 为 ' +
+        size.width + ' × ' + size.height + '。请与主控「硬件设置」中的屏幕数量和方向保持一致。';
+}
+
+function syncOrientation() {
+    $('screen').value = currentScreen;
+    $('rotation').value = currentScreenRotation;
+    $('art-rotation').value = currentArtRotation;
+}
+
+function applyScreen() {
+    syncOrientation();
+    const {width, height, round} = activeScreen();
+    const device = deviceSize(activeScreen());
+    $('device-size-option').hidden = width === device.width && height === device.height;
+    $('device-size-label').textContent = '按设备尺寸下载 · ' + device.width + ' × ' + device.height;
+    preview.width = width;
+    preview.height = height;
+    previewSource = frameCanvas({width, height});
+    $('display').style.setProperty('--ratio', width / height);
+    $('round').checked = round;
+    $('display').classList.toggle('round', round);
+    $('round').disabled = width !== height;
+    $('screen-hint').hidden = width === height && !currentScreenRotation && !currentArtRotation;
+    const panel = width !== height ? 'ST7789 240 × 320，' : '';
+    const art = currentArtRotation ? '素材已顺时针旋转 ' + currentArtRotation + '°。' : '表情保持正立。';
+    $('screen-hint').textContent = '主控选 ' + panel + '屏幕旋转 ' + currentScreenRotation + '°。' + art;
+    updateFraming();
+    updateUsbHint();
+}
+
 function updateImportSummary() {
-    const {width, height} = selectedScreen();
+    const {width, height} = activeScreen();
     const details = imported.format === 'PNG' ? '静态画面 · 单帧 GIF' :
         `${imported.frames.length} 帧 · ${imported.duration.toFixed(2)} 秒 · 循环播放`;
     $('import-summary').textContent = `${imported.width} × ${imported.height} → ${width} × ${height} · ${details}`;
@@ -952,6 +1184,7 @@ function showMode() {
     $('transport').hidden = imported?.format === 'PNG';
     position = 0;
     lastFrameTime = null;
+    updateUsbHint();
     redraw();
 }
 
@@ -964,6 +1197,7 @@ function updateControls() {
         controls[key].closest('label').hidden = state.layout === 'single';
     }
     $('play').textContent = playing ? '暂停' : '播放';
+    updateUsbHint();
     redraw();
 }
 
@@ -1010,11 +1244,13 @@ for (const [key, label] of Object.entries(COLORS)) {
     row.append(input);
     $('colors').append(row);
 }
+let autoLayout = true;
 for (const input of document.querySelectorAll('[data-key]')) {
     const key = input.dataset.key;
     controls[key] = input;
     input.addEventListener('input', () => {
         state[key] = typeof DEFAULTS[key] === 'number' ? Number(input.value) : input.value;
+        if (key === 'layout') autoLayout = false;
         if (key === 'duration') position %= state.duration;
         updateControls();
     });
@@ -1028,7 +1264,8 @@ function setPlaying(enabled) {
 
 $('preset').addEventListener('change', () => setPreset($('preset').value));
 $('reset').addEventListener('click', () => setPreset($('preset').value, true));
-$('round').addEventListener('change', () => preview.classList.toggle('round', $('round').checked));
+$('round').addEventListener('change', () => $('display').classList.toggle('round', $('round').checked));
+$('usb-layout').addEventListener('change', updateUsbHint);
 $('play').addEventListener('click', () => setPlaying(!playing));
 $('seek').addEventListener('input', () => {
     const duration = imported?.duration ?? state.duration;
@@ -1056,30 +1293,50 @@ function downloadBlob(blob, filename) {
 }
 
 let currentScreen = DEFAULT_SCREEN;
-let currentRotation = 0;
-async function changeScreen() {
-    if (importedFile) {
+let currentScreenRotation = 0;
+let currentArtRotation = 0;
+async function changeScreen(event) {
+    const previous = activeScreen();
+    let name = $('screen').value;
+    let angle = Number($('rotation').value);
+    const artRotation = Number($('art-rotation').value);
+    if (event.target === $('screen')) {
+        // The two ST7789 presets are shortcuts to the same physical panel.
+        if (screenAtAngle(name, angle) !== name) angle = name === 'st7789-landscape' ? 90 : 0;
+    } else {
+        name = screenAtAngle(name, angle);
+    }
+    const next = {...SCREENS[name], artRotation};
+    const resize = next.width !== previous.width || next.height !== previous.height;
+    if (importedFile && (resize || artRotation !== currentArtRotation)) {
         setBusy(true);
         try {
-            imported = await decodeImport(importedFile, selectedScreen(), progress =>
+            imported = await decodeImport(importedFile, next, progress =>
                 setStatus('正在转换图片… ' + progress + '%'));
-            updateImportSummary();
-            setStatus('已按所选屏幕和角度转换。');
         } catch (error) {
-            $('screen').value = currentScreen;
-            $('rotation').value = currentRotation;
+            syncOrientation();
             setStatus('无法转换。' + error.message, true);
             return;
         } finally {
             setBusy(false);
         }
     }
-    currentScreen = $('screen').value;
-    currentRotation = selectedRotation();
+    currentScreen = name;
+    currentScreenRotation = angle;
+    currentArtRotation = artRotation;
+    if (imported) updateImportSummary();
+    setStatus('');
+    framing.offsetX = Math.round(framing.offsetX * next.width / previous.width);
+    framing.offsetY = Math.round(framing.offsetY * next.height / previous.height);
+    if (autoLayout) {
+        state.layout = currentScreen === 'st7789-landscape' ? 'dual' : DEFAULTS.layout;
+        updateControls();
+    }
     applyScreen();
 }
 $('screen').addEventListener('change', changeScreen);
 $('rotation').addEventListener('change', changeScreen);
+$('art-rotation').addEventListener('change', changeScreen);
 
 $('import-image').addEventListener('click', () => $('image-file').click());
 $('image-file').addEventListener('change', async event => {
@@ -1090,7 +1347,7 @@ $('image-file').addEventListener('change', async event => {
     setBusy(true);
     setStatus('正在读取图片…');
     try {
-        const clip = await decodeImport(file, selectedScreen(), progress =>
+        const clip = await decodeImport(file, activeScreen(), progress =>
             setStatus('正在读取 GIF… ' + progress + '%'));
         importedFile = file;
         if (!imported) templateName = $('filename').value;
@@ -1121,12 +1378,15 @@ $('template-mode').addEventListener('click', () => {
 $('download').addEventListener('click', async () => {
     if (busy) return;
     const name = filenameStem($('filename').value) + '.gif';
+    const forDevice = $('device-size').checked && !$('device-size-option').hidden;
+    const screen = activeScreen();
+    const size = forDevice ? deviceSize(screen) : screen;
     setBusy(true);
     try {
-        const gif = await encodeGif({...state}, selectedScreen(), progress =>
-            setStatus('正在生成 GIF… ' + progress + '%'));
+        const gif = await encodeGif({...state}, screen, progress =>
+            setStatus('正在生成 GIF… ' + progress + '%'), forDevice);
         downloadBlob(gif, name);
-        setStatus(name + ' · ' + (gif.size / 1024).toFixed(1) + ' KB');
+        setStatus(name + ' · ' + size.width + ' × ' + size.height + ' · ' + (gif.size / 1024).toFixed(1) + ' KB');
     } catch (error) {
         console.error(error);
         setStatus('生成失败，请重试。', true);
@@ -1159,7 +1419,8 @@ async function usbRequest(url, options) {
         } else {
             method = 'start';
             const body = options?.body ? await encodeBody(options.body) : '';
-            args = [path.pathname.slice('/api/'.length), params.get('serial'), params.get('target') || '', body];
+            args = [path.pathname.slice('/api/'.length), params.get('serial'), params.get('target') || '',
+                    body, params.get('layout') || ''];
         }
         const data = await new Promise(resolve => bridge[method](...args, result => resolve(JSON.parse(result))));
         if (data.error && !Object.hasOwn(data, 'running')) throw new Error(data.error);
@@ -1201,9 +1462,12 @@ async function usbJob(action, file) {
     if (busy || !selector.value) return;
     const serial = selector.value;
     const target = $('usb-target').value;
+    const layout = usbLayout();
+    const screen = activeScreen();
+    const size = deviceSize(screen);
     const port = selector.selectedOptions[0].textContent;
     const labels = {
-        flash: `替换表情 ${target}`,
+        flash: `替换${layoutName(layout)}表情 ${target}，画面 ${screen.width} × ${screen.height}，缩放 ${framing.scale}%\n设备用 GIF ${size.width} × ${size.height}`,
         restore: '恢复上一次资源备份',
         backup: '读取并保存整套资源',
         'flash-assets': `烧写整套资源 ${file?.name ?? ''}。请确认 BIN 与设备固件匹配`,
@@ -1214,17 +1478,13 @@ async function usbJob(action, file) {
     }
     if (!window.confirm(`设备 ${port}\n${labels[action]}，完成后设备会重启。`)) return;
     const query = new URLSearchParams({serial, target});
+    if (action === 'flash') query.set('layout', layout);
     setBusy(true);
     try {
         let body = file;
         if (action === 'flash') {
-            const usbSize = orientedScreen(SCREENS[DEFAULT_SCREEN], currentRotation);
-            const clip = importedFile && currentScreen !== DEFAULT_SCREEN
-                ? await decodeImport(importedFile, usbSize, progress =>
-                    setUsbStatus('正在转换为设备兼容 GIF… ' + progress + '%'))
-                : imported;
-            body = await encodeGif({...state}, usbSize, progress =>
-                setUsbStatus('正在生成设备兼容 GIF… ' + progress + '%'), clip);
+            body = await encodeGif({...state}, screen, progress =>
+                setUsbStatus('正在生成设备兼容 GIF… ' + progress + '%'), true);
         }
         const {id} = await usbRequest('/api/' + action + '?' + query, {method: 'POST', body});
         while (true) {
@@ -1262,7 +1522,9 @@ $('assets-file').addEventListener('change', event => {
 
 $('save-settings').addEventListener('click', () => {
     const name = filenameStem($('filename').value);
-    const data = {format: SETTINGS_FORMAT, version: 1, preset: $('preset').value, name, screen: currentScreen, rotation: currentRotation, state};
+    const data = {format: SETTINGS_FORMAT, version: 2, preset: $('preset').value, name,
+        screen: currentScreen, screenRotation: currentScreenRotation, artRotation: currentArtRotation,
+        framing, state};
     downloadBlob(new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'}), name + '.json');
     setStatus('已导出可再次编辑的参数。');
 });
@@ -1276,7 +1538,7 @@ $('settings-file').addEventListener('change', async event => {
     try {
         if (file.size > 32768) throw new Error('Setting file too large');
         const data = JSON.parse(await file.text());
-        if (![SETTINGS_FORMAT, 'ruio-cat-eye-gif'].includes(data.format) || data.version !== 1 ||
+        if (![SETTINGS_FORMAT, 'ruio-cat-eye-gif'].includes(data.format) || ![1, 2].includes(data.version) ||
             !Object.hasOwn(PRESETS, data.preset) || typeof data.name !== 'string' ||
             !data.state || typeof data.state !== 'object') throw new Error('Unknown format');
 
@@ -1298,23 +1560,36 @@ $('settings-file').addEventListener('change', async event => {
             }
             loaded[key] = value;
         }
-        const screen = data.screen ?? DEFAULT_SCREEN;
-        if (!Object.hasOwn(SCREENS, screen)) throw new Error('Invalid screen');
-        const rotation = data.rotation ?? 0;
-        if (!ROTATIONS.includes(rotation)) throw new Error('Invalid rotation');
+        let screen = data.screen ?? DEFAULT_SCREEN;
+        if (typeof screen !== 'string' || !Object.hasOwn(SCREENS, screen)) throw new Error('Invalid screen');
+        const legacy = data.version === 1;
+        let angle = legacy ? (data.rotation ?? 0) : data.screenRotation;
+        const artRotation = legacy ? 0 : data.artRotation;
+        if (!ROTATIONS.includes(angle) || !ROTATIONS.includes(artRotation)) throw new Error('Invalid angle');
+        // V1 stored an angle relative to its selected canvas. Preserve the
+        // resulting width and height while opening the expression upright.
+        if (legacy && screen === 'st7789-landscape') angle = (angle + 90) % 360;
+        if (legacy) screen = screenAtAngle(screen, angle);
+        if (screenAtAngle(screen, angle) !== screen) throw new Error('Invalid screen orientation');
+        const view = data.framing ?? {scale: 100, offsetX: 0, offsetY: 0};
+        if (![view.scale, view.offsetX, view.offsetY].every(Number.isInteger) ||
+            view.scale < 50 || view.scale > 100) throw new Error('Invalid scale');
+        const box = frameBox(SCREENS[screen], view);
+        if (box.dx !== view.offsetX || box.dy !== view.offsetY) throw new Error('Invalid offset');
         currentScreen = screen;
-        currentRotation = rotation;
-        $('screen').value = screen;
-        $('rotation').value = rotation;
-        applyScreen();
+        currentScreenRotation = angle;
+        currentArtRotation = artRotation;
+        framing = {scale: view.scale, offsetX: view.offsetX, offsetY: view.offsetY};
+        autoLayout = false;
         state = loaded;
+        applyScreen();
         $('preset').value = data.preset;
         $('usb-target').value = data.preset;
         $('filename').value = filenameStem(data.name.slice(0, 64));
         position = 0;
         lastFrameTime = null;
         updateControls();
-        setStatus('已载入参数。');
+        setStatus(legacy && data.rotation ? '已按旧版画布方向载入，表情默认正立。可单独调整素材旋转。' : '已载入参数。');
     } catch (error) {
         console.warn(error);
         setStatus('无法读取参数，请选择由本工具保存的 JSON 文件。', true);

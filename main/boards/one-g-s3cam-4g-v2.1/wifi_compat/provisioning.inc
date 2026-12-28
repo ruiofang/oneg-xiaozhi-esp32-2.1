@@ -304,9 +304,16 @@ esp_err_t ReadProvisioningStatus(httpd_req_t* request) {
             ? "{\"status\":\"connecting\",\"stage\":\"retrying\"}" : "{\"status\":\"connecting\"}");
     case ProvisioningPhase::Connected:
     case ProvisioningPhase::Restarting: {
-        char response[80];
-        snprintf(response, sizeof(response), R"({"status":"%s","id":"%s"})",
-                 phase == ProvisioningPhase::Connected ? "connected" : "restarting", id);
+        char response[128];
+        char address[16]{};
+        esp_netif_ip_info_t ip{};
+        const auto remote = one_g_servo::GetRemoteConfig();
+        if (!one_g_hardware::ActiveConfig().use_modem && !remote.bluetooth && remote.pin &&
+            provisioning_sta_netif && esp_netif_get_ip_info(provisioning_sta_netif, &ip) == ESP_OK && ip.ip.addr) {
+            snprintf(address, sizeof(address), IPSTR, IP2STR(&ip.ip));
+        }
+        snprintf(response, sizeof(response), R"({"status":"%s","id":"%s","lan_ip":"%s"})",
+                 phase == ProvisioningPhase::Connected ? "connected" : "restarting", id, address);
         return SendProvisioningJson(request, response);
     }
     case ProvisioningPhase::Failed:

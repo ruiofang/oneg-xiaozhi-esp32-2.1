@@ -72,6 +72,7 @@ uint32_t esp_random() { return 0; }
 
 OneGLcdDisplay::~OneGLcdDisplay() = default;
 void OneGLcdDisplay::SetBootPrompt(const char*) {}
+void OneGLcdDisplay::ShowWifiAddress(const char*) {}
 void OneGLcdDisplay::SetPreviewImage(std::unique_ptr<LvglImage>) {}
 
 namespace {

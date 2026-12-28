@@ -61,6 +61,23 @@ function(one_g_apply_wifi_portal compat_dir)
         message(FATAL_ERROR "ONE-G Wi-Fi portal encoding failed: ${error}")
     endif()
     target_sources("${wifi_lib}" PRIVATE "${page_asm}")
+    # Keep provisioning exactly as before. Only the separate runtime controller uses gzip.
+    set(control "${output}/one_g_control.html")
+    configure_file("${compat_dir}/../one_g_control.html" "${control}" COPYONLY)
+    execute_process(COMMAND "${python}" -c
+        "import gzip,pathlib,sys; p=pathlib.Path(sys.argv[1]); p.with_suffix('.html.gz').write_bytes(gzip.compress(p.read_bytes(), mtime=0))"
+        "${control}" RESULT_VARIABLE result)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "ONE-G remote page compression failed")
+    endif()
+    execute_process(COMMAND "${CMAKE_COMMAND}"
+        -D "DATA_FILE=${control}.gz" -D "SOURCE_FILE=${control}.gz.S" -D "FILE_TYPE=BINARY"
+        -P "${idf_path}/tools/cmake/scripts/data_file_embed_asm.cmake"
+        RESULT_VARIABLE result)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "ONE-G remote page encoding failed")
+    endif()
+    target_sources("${wifi_lib}" PRIVATE "${control}.gz.S")
 endfunction()
 
 one_g_apply_wifi_portal("${CMAKE_CURRENT_LIST_DIR}")

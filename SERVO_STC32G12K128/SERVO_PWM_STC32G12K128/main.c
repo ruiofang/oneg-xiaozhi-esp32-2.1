@@ -8,6 +8,8 @@
 
 /* The IRC frequency is selected in STC-ISP when programming the chip. */
 #define SYSCLK_HZ          24000000UL
+#include "ws2812.h"
+
 #define UART4_BAUD         115200UL
 #define UART4_DIVISOR      ((SYSCLK_HZ + 2UL * UART4_BAUD) / (4UL * UART4_BAUD))
 #define TIMER4_RELOAD      (65536UL - UART4_DIVISOR)
@@ -26,13 +28,19 @@
 #define RUN_ACTIVITY_PERIODS  (200000UL / SERVO_PERIOD_US)
 
 static ServoSettings settings = {
-    {SERVO_NEUTRAL_US, SERVO_NEUTRAL_US, SERVO_NEUTRAL_US, SERVO_NEUTRAL_US}, 0
+    {SERVO_NEUTRAL_US, SERVO_NEUTRAL_US, SERVO_NEUTRAL_US, SERVO_NEUTRAL_US},
+    0, 0, 0, {RGB_DEFAULTS, RGB_DEFAULTS, RGB_DEFAULTS, RGB_DEFAULTS}, 0, 0, 0, {0, 0, 0, 0}, {0, 0, 0, 0}
 };
+static unsigned char rgb_pending;
+static unsigned char rgb_animated;
+static volatile unsigned char rgb_clock;
+static unsigned char rgb_epoch[SERVO_CHANNEL_COUNT];
 
 /* The ISRs only write request bytes while request_ready is clear. */
 static volatile unsigned char request[SERVO_REQUEST_MAX];
 static char response[SERVO_RESPONSE_MAX];
 static volatile unsigned char rx_length;
+static volatile unsigned char rx_tick;
 static volatile unsigned char request_length;
 static volatile unsigned char request_ready;
 static volatile unsigned char rx_discard;
@@ -47,25 +55,98 @@ static unsigned char cdc_rx_offset;
 static unsigned char cdc_tx_length;
 static unsigned char cdc_tx_offset;
 
+/* PWMB_ENO uses alternate bits for PWM5..PWM8. */
+static unsigned char pwm_pins(unsigned char mask)
+{
+    return (unsigned char)((mask & 1u) | ((mask & 2u) << 1) |
+                           ((mask & 4u) << 2) | ((mask & 8u) << 3));
+}
+
+/* Direct register writes keep the ISR independent of non-reentrant C helpers. */
+#define WRITE_COMPARE(n, us) do { \
+    PWMB_CCR##n##H = (unsigned char)((us) >> 8); \
+    PWMB_CCR##n##L = (unsigned char)(us); \
+} while (0)
+
+static unsigned short pwm_pulse(unsigned char i)
+{
+    unsigned char bit_mask = (unsigned char)(1u << i);
+    if (settings.enable_mask & bit_mask) return settings.pulse_us[i];
+    if (settings.release_ticks[i]) return settings.neutral_us[i];
+    if (!settings.drive_ticks || !(settings.drive_mask & bit_mask)) return 0;
+    return settings.drive_ticks > DRIVE_SETTLE_TICKS ? settings.pulse_us[i] : settings.neutral_us[i];
+}
+
 static void pwm_apply_settings(void)
 {
     unsigned short pulse;
-
-    /* Commit the four compare values on a single PWM period boundary. */
+    unsigned char interrupts = PWMB_IER;
+    /* Keep UART4 enabled. Update the four preloads as one transaction. */
+    PWMB_IER = 0;
     PWMB_CR1 |= PWM_UDIS;
-    pulse = settings.enable_mask & 0x01u ? settings.pulse_us[0] : 0u;
-    PWMB_CCR5H = (unsigned char)(pulse >> 8);
-    PWMB_CCR5L = (unsigned char)pulse;
-    pulse = settings.enable_mask & 0x02u ? settings.pulse_us[1] : 0u;
-    PWMB_CCR6H = (unsigned char)(pulse >> 8);
-    PWMB_CCR6L = (unsigned char)pulse;
-    pulse = settings.enable_mask & 0x04u ? settings.pulse_us[2] : 0u;
-    PWMB_CCR7H = (unsigned char)(pulse >> 8);
-    PWMB_CCR7L = (unsigned char)pulse;
-    pulse = settings.enable_mask & 0x08u ? settings.pulse_us[3] : 0u;
-    PWMB_CCR8H = (unsigned char)(pulse >> 8);
-    PWMB_CCR8L = (unsigned char)pulse;
+    pulse = pwm_pulse(0); WRITE_COMPARE(5, pulse);
+    pulse = pwm_pulse(1); WRITE_COMPARE(6, pulse);
+    pulse = pwm_pulse(2); WRITE_COMPARE(7, pulse);
+    pulse = pwm_pulse(3); WRITE_COMPARE(8, pulse);
     PWMB_CR1 &= (unsigned char)~PWM_UDIS;
+    PWMB_ENO |= pwm_pins(settings.enable_mask | settings.drive_mask);
+    PWMB_IER = interrupts;
+}
+
+static void ports_apply(unsigned char previous_rgb)
+{
+    unsigned char inputs = settings.input_mask;
+    unsigned char new_rgb = settings.rgb_mask & ~previous_rgb;
+
+    /* Disconnect the peripheral before changing direction. A pin returning
+     * to servo stays low until explicitly enabled by a subsequent set. */
+    PWMB_ENO &= (unsigned char)~pwm_pins(settings.rgb_mask | inputs);
+    P2 &= 0xF0u;
+    P2M1 |= inputs;
+    P2M0 = (P2M0 & 0xF0u) | (SERVO_ALL_CHANNELS & ~inputs);
+    P2M1 = (P2M1 & 0xF0u) | inputs;
+    P2IE |= inputs;
+    pwm_apply_settings();
+
+    rgb_pending &= settings.rgb_mask;
+    rgb_animated &= settings.rgb_mask;
+    if (new_rgb) {
+        ws2812_latch();
+        rgb_pending |= new_rgb;
+    }
+}
+
+static void rgb_poll(void)
+{
+    static unsigned char next, previous;
+    unsigned char now = rgb_clock >> 1;
+    unsigned char i, mask, n, phase;
+
+    /* Coalesce stale frames. Service at most one strip per main-loop pass
+     * so USB and UART processing gets a turn between any two frames. */
+    if (previous != now) {
+        rgb_pending |= rgb_animated;
+        previous = now;
+    }
+    if (!rgb_pending) return;
+    for (n = 0; n < SERVO_CHANNEL_COUNT; ++n) {
+        i = next;
+        next = (next + 1u) & 3u;
+        mask = (unsigned char)(1u << i);
+        if (!(rgb_pending & mask)) continue;
+        phase = now + WS_PHASES - rgb_epoch[i];
+        if (phase >= WS_PHASES) phase -= WS_PHASES;
+        if (ws2812_apply(i, &settings.rgb[i], phase)) rgb_pending &= (unsigned char)~mask;
+        return;
+    }
+}
+
+static void rgb_idle(void)
+{
+    /* Yield while a UART request is arriving. An incomplete line must not
+     * freeze an animation forever. Keep its bytes until LF, as before. */
+    if (request_ready || (rx_length && rx_tick == rgb_clock)) return;
+    rgb_poll();
 }
 
 static void pwm_init(void)
@@ -98,13 +179,52 @@ static void pwm_init(void)
     PWMB_CR1 |= PWM_CEN;
 }
 
+#define RELEASE_PREVIOUS(i, n) do { \
+    if (settings.release_ticks[i] && --settings.release_ticks[i] == 0u) { \
+        WRITE_COMPARE(n, 0u); \
+    } \
+} while (0)
+
 #ifdef __SDCC_mcs251
 void pwmb_isr(void) __interrupt(PWMB_VECTOR)
 #else
 void pwmb_isr(void) interrupt PWMB_VECTOR
 #endif
 {
+    unsigned char mask;
+    unsigned short pulse;
+
     PWMB_SR1 &= (unsigned char)~PWM_UPDATE;
+    /* 50 Hz clock only. Rendering and GPIO transfers stay out of the ISR. */
+    if (++rgb_clock == 2u * WS_PHASES) rgb_clock = 0;
+    RELEASE_PREVIOUS(0, 5);
+    RELEASE_PREVIOUS(1, 6);
+    RELEASE_PREVIOUS(2, 7);
+    RELEASE_PREVIOUS(3, 8);
+    /* Enforce the deadline on the STC even if both USB and UART go silent.
+     * Neutral is held for six 20 ms frames before PWM is released. */
+    if (settings.drive_ticks) {
+        --settings.drive_ticks;
+        if (settings.drive_ticks == DRIVE_SETTLE_TICKS || settings.drive_ticks == 0u) {
+            mask = settings.drive_mask;
+            if (mask & 1u) {
+                pulse = settings.drive_ticks ? settings.neutral_us[0] : 0u;
+                WRITE_COMPARE(5, pulse);
+            }
+            if (mask & 2u) {
+                pulse = settings.drive_ticks ? settings.neutral_us[1] : 0u;
+                WRITE_COMPARE(6, pulse);
+            }
+            if (mask & 4u) {
+                pulse = settings.drive_ticks ? settings.neutral_us[2] : 0u;
+                WRITE_COMPARE(7, pulse);
+            }
+            if (mask & 8u) {
+                pulse = settings.drive_ticks ? settings.neutral_us[3] : 0u;
+                WRITE_COMPARE(8, pulse);
+            }
+        }
+    }
     if (run_activity_periods == 0u) {
         P33 = 0;  /* RUN LED is active low. */
         run_flash_periods = 0u;
@@ -148,6 +268,7 @@ void uart4_isr(void) interrupt UART4_VECTOR
     if (S4CON & 0x01u) {
         byte = S4BUF;
         S4CON &= 0xFEu;
+        rx_tick = rgb_clock;
         if (byte == '\n') {
             if (!request_ready && !rx_discard && rx_length != 0u) {
                 request_length = rx_length;
@@ -183,13 +304,28 @@ static unsigned char process_request(const volatile unsigned char *line,
                                      unsigned char length, char *reply)
 {
     unsigned char response_length;
-    unsigned char written;
+    ServoUpdate update;
+    unsigned char previous_rgb = settings.rgb_mask;
+    unsigned char previous_inputs = settings.input_mask;
 
-    response_length = servo_process_request(&settings, line, length, reply, &written);
-    if (written) {
+    response_length = servo_process_request(&settings, line, length, reply, P2, &update);
+    if (update.kind == SERVO_WRITE_PWM || update.kind == SERVO_WRITE_DRIVE) {
         pwm_apply_settings();
         run_activity_periods = RUN_ACTIVITY_PERIODS;
+    } else if (update.kind == SERVO_WRITE_PORTS) {
+        if (previous_rgb != settings.rgb_mask || previous_inputs != settings.input_mask)
+            ports_apply(previous_rgb);
+        else
+            pwm_apply_settings();
+    } else if (update.kind == SERVO_WRITE_RGB) {
+        unsigned char mask = (unsigned char)(1u << update.index);
+        const RgbSettings *rgb = &settings.rgb[update.index];
+        rgb_epoch[update.index] = rgb_clock >> 1;
+        if (rgb->effect != RGB_SOLID && rgb->brightness) rgb_animated |= mask;
+        else rgb_animated &= (unsigned char)~mask;
+        rgb_pending |= mask;
     }
+    if (rgb_pending && (update.kind == SERVO_WRITE_RGB || update.kind == SERVO_WRITE_PORTS)) rgb_poll();
     return response_length;
 }
 
@@ -296,5 +432,6 @@ void main(void)
             uart4_send_response(response_length);
         }
         usb_cdc_poll();
+        if (rgb_pending || rgb_animated) rgb_idle();
     }
 }

@@ -34,13 +34,13 @@ class UsbBridge(QObject):
     def status(self):
         return json.dumps(self.jobs.snapshot(), ensure_ascii=False)
 
-    @Slot(str, str, str, str, result=str)
-    def start(self, action, serial, target, encoded):
+    @Slot(str, str, str, str, str, result=str)
+    def start(self, action, serial, target, encoded, layout):
         try:
             if len(encoded) > 4 * ((ASSETS_CAPACITY + 2) // 3):
                 raise ValueError("文件大小无效。")
             data = base64.b64decode(encoded, validate=True) if encoded else None
-            return json.dumps({"id": self.jobs.start_job(action, serial, target, data)})
+            return json.dumps({"id": self.jobs.start_job(action, serial, target, data, layout)})
         except (ValueError, OSError, ImportError) as error:
             return json.dumps({"error": str(error)}, ensure_ascii=False)
 

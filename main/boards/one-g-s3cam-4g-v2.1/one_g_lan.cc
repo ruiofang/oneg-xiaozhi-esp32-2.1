@@ -1,0 +1,208 @@
+#include "one_g_control.h"
+#include "one_g_lcd_display.h"
+#include "one_g_servo_config.h"
+#include "application.h"
+#include "board.h"
+
+#include <array>
+#include <atomic>
+#include <charconv>
+#include <cstring>
+#include <esp_http_server.h>
+#include <esp_heap_caps.h>
+#include <esp_mac.h>
+#include <esp_netif.h>
+#include <esp_log.h>
+#include <esp_random.h>
+#include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <wifi_station.h>
+
+namespace {
+extern const char page_start[] asm("_binary_one_g_control_html_gz_start");
+extern const char page_end[] asm("_binary_one_g_control_html_gz_end");
+constexpr char kTag[] = "OneGLan";
+
+// Only the LAN HTTP task owns this state. No cookies, URL credentials or CORS.
+char session[33]{};
+int64_t expires = 0;
+int failures = 0;
+int64_t retry_after = 0;
+uint32_t drive_id = 0;
+int64_t drive_deadline = 0;
+
+esp_err_t Send(httpd_req_t* req, const char* body, const char* status = "200 OK") {
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_sendstr(req, body);
+}
+
+esp_err_t Page(httpd_req_t* req) {
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");
+    httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+    return httpd_resp_send(req, page_start, page_end - page_start);
+}
+
+esp_err_t Login(httpd_req_t* req) {
+    const auto now = esp_timer_get_time();
+    if (now < retry_after) return Send(req, "ERR WAIT", "429 Too Many Requests");
+    char pin[7]{};
+    const auto config = one_g_servo::GetRemoteConfig();
+    int number = 0;
+    if (config.bluetooth || config.pin < 100000 || req->content_len ||
+        httpd_req_get_hdr_value_str(req, "X-ONE-G-Pin", pin, sizeof(pin)) != ESP_OK ||
+        strlen(pin) != 6 || std::from_chars(pin, pin + 6, number).ptr != pin + 6 || number != config.pin) {
+        if (++failures >= 5) {
+            retry_after = now + 30000000;
+            failures = 0;
+        }
+        return Send(req, "ERR PIN", "403 Forbidden");
+    }
+    failures = 0;
+    drive_id = 0;
+    std::array<uint8_t, 16> bytes;
+    esp_fill_random(bytes.data(), bytes.size());
+    for (size_t i = 0; i < bytes.size(); ++i) snprintf(session + i * 2, 3, "%02x", bytes[i]);
+    expires = now + 900000000;
+    return Send(req, session);
+}
+
+// One bounded slot for the whole server. Commands use the existing application
+// thread so that MCP and local actions cannot race on the motion planner.
+SemaphoreHandle_t done;
+std::atomic<bool> pending{false};
+std::atomic<bool> lan_running{false};
+std::string response;
+
+esp_err_t Command(httpd_req_t* req) {
+    char key[sizeof(session)]{};
+    char data[21]{};
+    if (!session[0] || esp_timer_get_time() >= expires ||
+        httpd_req_get_hdr_value_str(req, "X-ONE-G-Key", key, sizeof(key)) != ESP_OK ||
+        memcmp(key, session, sizeof(key)) != 0)
+        return Send(req, "ERR LOGIN", "403 Forbidden");
+    if (!req->content_len || req->content_len >= sizeof(data))
+        return Send(req, "ERR SIZE", "400 Bad Request");
+    size_t received = 0;
+    while (received < req->content_len) {
+        const int n = httpd_req_recv(req, data + received, req->content_len - received);
+        if (n <= 0) return ESP_FAIL;
+        received += n;
+    }
+    std::string_view text(data, received);
+    while (text.ends_with('\r') || text.ends_with('\n')) text.remove_suffix(1);
+    const auto now = esp_timer_get_time();
+    expires = now + 900000000;
+    if (text == "CLOSE") {
+        drive_id = 0;
+        session[0] = '\0';
+        return Send(req, "OK CLOSE");
+    }
+    if (text == "ARM") {
+        drive_id = esp_random() | 1u;
+        drive_deadline = now + one_g_servo::kWebDriveMs * 1000;
+        return Send(req, std::to_string(drive_id).c_str());
+    }
+    if (text == "S") drive_id = 0;
+    if (text.starts_with("D ") || text.starts_with("V ")) {
+        char token[12]{};
+        if (!drive_id || now >= drive_deadline ||
+            httpd_req_get_hdr_value_str(req, "X-Drive", token, sizeof(token)) != ESP_OK ||
+            token != std::to_string(drive_id))
+            return Send(req, "ERR EXPIRED", "409 Conflict");
+        drive_deadline = now + one_g_servo::kWebDriveMs * 1000;
+    }
+    if (pending.exchange(true)) return Send(req, "ERR BUSY", "503 Service Unavailable");
+    xSemaphoreTake(done, 0); // Clear a completion left by a timed-out request.
+    Application::GetInstance().Schedule([command = std::string(text), now] {
+        response = command == "S" || esp_timer_get_time() - now < 200000
+            ? one_g_control::Execute(command) : "ERR EXPIRED";
+        xSemaphoreGive(done);
+        pending = false;
+    });
+    if (xSemaphoreTake(done, pdMS_TO_TICKS(850)) != pdTRUE) {
+        drive_id = 0;
+        return Send(req, "ERR TIMEOUT", "503 Service Unavailable");
+    }
+    if (response.starts_with("ERR")) drive_id = 0;
+    return Send(req, response.c_str());
+}
+}  // namespace
+
+void one_g_control::StartLan() {
+    const auto config = one_g_servo::GetRemoteConfig();
+    if (config.bluetooth || config.pin < 100000) return;
+    httpd_config_t settings = HTTPD_DEFAULT_CONFIG();
+    settings.max_uri_handlers = 3;
+    settings.max_open_sockets = 2;
+    settings.lru_purge_enable = true;
+    settings.recv_wait_timeout = 2;
+    settings.send_wait_timeout = 2;
+    settings.stack_size = 4096;
+    httpd_handle_t server = nullptr;
+    done = xSemaphoreCreateBinary();
+    if (done && httpd_start(&server, &settings) == ESP_OK) {
+        const httpd_uri_t routes[] = {
+            {.uri = "/", .method = HTTP_GET, .handler = Page},
+            {.uri = "/session", .method = HTTP_POST, .handler = Login},
+            {.uri = "/command", .method = HTTP_POST, .handler = Command},
+        };
+        bool valid = true;
+        for (const auto& route : routes) valid &= httpd_register_uri_handler(server, &route) == ESP_OK;
+        if (valid) {
+            lan_running = true;
+            return;
+        }
+        httpd_stop(server);
+    }
+    if (done) vSemaphoreDelete(done);
+    ESP_LOGE(kTag, "Cannot start local control page");
+}
+
+std::string one_g_control::ShowWifiAddress() {
+    // Read the address when the scheduled callback actually runs. A link
+    // change in the meantime must not put the previous network's IP onscreen.
+    if (!WifiStation::GetInstance().IsConnected()) return {};
+    auto* station = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    esp_netif_ip_info_t ip{};
+    if (!station || esp_netif_get_ip_info(station, &ip) != ESP_OK || !ip.ip.addr) return {};
+
+    char address[16];
+    snprintf(address, sizeof(address), IPSTR, IP2STR(&ip.ip));
+    auto* lcd = static_cast<OneGLcdDisplay*>(Board::GetInstance().GetDisplay());
+    lcd->ShowWifiAddress(address);
+    return address;
+}
+
+cJSON* one_g_control::RemoteStatus() {
+    const auto config = one_g_servo::GetRemoteConfig();
+    auto* info = cJSON_CreateObject();
+    cJSON_AddStringToObject(info, "mode", config.bluetooth ? "ble" : "web");
+    cJSON_AddBoolToObject(info, "pin_set", config.pin != 0);
+    cJSON_AddBoolToObject(info, "lan_running", lan_running.load());
+    cJSON_AddBoolToObject(info, "ble_running", BluetoothRunning());
+    if (lan_running) {
+        const auto address = ShowWifiAddress();
+        if (!address.empty()) {
+            char url[32];
+            snprintf(url, sizeof(url), "http://%s/", address.c_str());
+            cJSON_AddStringToObject(info, "url", url);
+        }
+    } else if (BluetoothRunning()) {
+        uint8_t mac[6]{};
+        if (esp_read_mac(mac, ESP_MAC_BT) == ESP_OK) {
+            char name[16];
+            snprintf(name, sizeof(name), "ONE-G-%02X%02X", mac[4], mac[5]);
+            cJSON_AddStringToObject(info, "ble_name", name);
+        }
+    }
+    constexpr auto memory = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    cJSON_AddNumberToObject(info, "internal_free", heap_caps_get_free_size(memory));
+    cJSON_AddNumberToObject(info, "internal_min_free", heap_caps_get_minimum_free_size(memory));
+    cJSON_AddNumberToObject(info, "psram_free", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    return info;
+}
