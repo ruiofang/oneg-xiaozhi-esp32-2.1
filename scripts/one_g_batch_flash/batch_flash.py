@@ -14,7 +14,7 @@ import time
 import tkinter as tk
 from tkinter import filedialog, font, messagebox, ttk
 
-from flash_core import FLASH_LAYOUT, Device, Firmware, run_flash, scan_devices
+from flash_core import APP_ELF_SHA256_OFFSET, FLASH_LAYOUT, Device, Firmware, run_flash, scan_devices
 
 TOOL_DIR = Path(__file__).resolve().parent
 REPO_DIR = TOOL_DIR.parent.parent
@@ -22,6 +22,22 @@ QUEUED = "等待烧录"
 FAILED = "失败"
 PASSED = "校验通过"
 HOTPLUG_SETTLE_SECONDS = 0.75
+
+
+def startup_firmware_hint(source):
+    """Show the identity of an included build before the first USB operation."""
+    if source != TOOL_DIR / "build" / "xiaozhi.bin":
+        return "可直接选择编译目录中的 xiaozhi.bin 或 xiaozhi.elf。"
+    try:
+        firmware = Firmware.load(source)
+        if firmware.app_only:
+            return "当前只有应用 BIN。空白板请使用完整烧录包。"
+        with source.open("rb") as stream:
+            stream.seek(APP_ELF_SHA256_OFFSET)
+            build_id = stream.read(4).hex()
+        return f"已内置完整固件 {firmware.version} · 运行标识 {build_id} · 直接选中设备，点击「烧录所选」"
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        return f"内置固件检查失败，请重新解压完整包。{error}"
 
 
 @dataclass
@@ -41,7 +57,8 @@ class BatchWindow:
         self.source = tk.StringVar(value=str(source))
         self.parallel = tk.StringVar(value="4")
         self.baud = tk.StringVar(value="460800")
-        self.image = tk.StringVar(value="可直接选择编译目录中的 xiaozhi.bin 或 xiaozhi.elf。")
+        self.image = tk.StringVar(value=startup_firmware_hint(source))
+        self.source.trace_add("write", lambda *_: self.image.set("开始烧录前检查固件和分区布局。"))
         self.summary = tk.StringVar(value="选中已连接设备即可烧录。批量插入时可开启自动烧录。")
         self.selected_result = ""
         self.devices = {}
@@ -160,7 +177,6 @@ class BatchWindow:
         )
         if chosen:
             self.source.set(chosen)
-            self.image.set("开始烧录前检查固件和分区布局。")
 
     def choose_directory(self):
         source = Path(self.source.get()).expanduser()
@@ -169,7 +185,6 @@ class BatchWindow:
         )
         if chosen:
             self.source.set(chosen)
-            self.image.set("开始烧录前检查固件和分区布局。")
 
     def toggle(self):
         if self.accepting:
