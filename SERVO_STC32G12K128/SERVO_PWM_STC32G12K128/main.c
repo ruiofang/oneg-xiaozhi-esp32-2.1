@@ -33,8 +33,10 @@ static ServoSettings settings = {
 };
 static unsigned char rgb_pending;
 static unsigned char rgb_animated;
+static unsigned char rgb_priming;
 static volatile unsigned char rgb_clock;
 static unsigned char rgb_epoch[SERVO_CHANNEL_COUNT];
+static unsigned short rgb_elapsed[SERVO_CHANNEL_COUNT];
 
 /* The ISRs only write request bytes while request_ready is clear. */
 static volatile unsigned char request[SERVO_REQUEST_MAX];
@@ -54,6 +56,8 @@ static unsigned char cdc_rx_length;
 static unsigned char cdc_rx_offset;
 static unsigned char cdc_tx_length;
 static unsigned char cdc_tx_offset;
+static ServoInputs inputs;
+static unsigned char input_tick;
 
 /* PWMB_ENO uses alternate bits for PWM5..PWM8. */
 static unsigned char pwm_pins(unsigned char mask)
@@ -110,22 +114,59 @@ static void ports_apply(unsigned char previous_rgb)
 
     rgb_pending &= settings.rgb_mask;
     rgb_animated &= settings.rgb_mask;
+    rgb_priming &= settings.rgb_mask;
     if (new_rgb) {
         ws2812_latch();
+        /* Clear stale pixels first. Never flash a rainbow while the host is
+         * still assigning routes and has not sent the saved brightness. */
+        rgb_priming |= new_rgb;
         rgb_pending |= new_rgb;
+    }
+}
+
+/* Keep millisecond remainders across cycles. Elapsed is below 60000 ms,
+ * plus at most 191 missed 20-ms ticks, so this fits in a 16-bit word. */
+static void rgb_advance(unsigned char now, unsigned char previous)
+{
+    unsigned char i, mask, ticks;
+    unsigned short elapsed, period;
+    const RgbSettings *rgb;
+    for (i = 0; i < SERVO_CHANNEL_COUNT; ++i) {
+        mask = (unsigned char)(1u << i);
+        if (!(rgb_animated & mask)) continue;
+        rgb = &settings.rgb[i];
+        if (rgb->on_ms) {
+            ticks = (unsigned char)(now >= rgb_epoch[i] ? (unsigned int)now - rgb_epoch[i]
+                                                        : now + 2u * WS_PHASES - rgb_epoch[i]);
+            rgb_epoch[i] = now;
+            period = rgb->on_ms + rgb->off_ms;
+            elapsed = rgb_elapsed[i] + (unsigned short)ticks * DRIVE_PERIOD_MS;
+            if (elapsed >= period) elapsed %= period;
+            if (rgb->effect == RGB_BLINK) {
+                /* A latched strip needs a new frame only at a transition.
+                 * Never cancel a retry of an interrupted UART/LED transfer. */
+                if ((elapsed < rgb->on_ms) != (rgb_elapsed[i] < rgb->on_ms)) rgb_pending |= mask;
+                rgb_elapsed[i] = elapsed;
+                continue;
+            }
+            rgb_elapsed[i] = elapsed;
+        }
+        if ((previous >> 1) != (now >> 1)) rgb_pending |= mask;
     }
 }
 
 static void rgb_poll(void)
 {
     static unsigned char next, previous;
-    unsigned char now = rgb_clock >> 1;
+    static const RgbSettings dark = {0, 0, 0, 0, RGB_MAX_COUNT, RGB_SOLID, 0, 0};
+    const RgbSettings *rgb;
+    unsigned char now = rgb_clock;
     unsigned char i, mask, n, phase;
 
     /* Coalesce stale frames. Service at most one strip per main-loop pass
      * so USB and UART processing gets a turn between any two frames. */
     if (previous != now) {
-        rgb_pending |= rgb_animated;
+        rgb_advance(now, previous);
         previous = now;
     }
     if (!rgb_pending) return;
@@ -134,9 +175,14 @@ static void rgb_poll(void)
         next = (next + 1u) & 3u;
         mask = (unsigned char)(1u << i);
         if (!(rgb_pending & mask)) continue;
-        phase = now + WS_PHASES - rgb_epoch[i];
-        if (phase >= WS_PHASES) phase -= WS_PHASES;
-        if (ws2812_apply(i, &settings.rgb[i], phase)) rgb_pending &= (unsigned char)~mask;
+        rgb = (rgb_priming & mask) ? &dark : &settings.rgb[i];
+        if (rgb->on_ms) {
+            phase = ws_timed_phase(rgb, rgb_elapsed[i]);
+        } else {
+            phase = (now >> 1) + WS_PHASES - (rgb_epoch[i] >> 1);
+            if (phase >= WS_PHASES) phase -= WS_PHASES;
+        }
+        if (ws2812_apply(i, rgb, phase)) rgb_pending &= (unsigned char)~mask;
         return;
     }
 }
@@ -313,6 +359,9 @@ static unsigned char process_request(const volatile unsigned char *line,
         pwm_apply_settings();
         run_activity_periods = RUN_ACTIVITY_PERIODS;
     } else if (update.kind == SERVO_WRITE_PORTS) {
+        /* ESP can reboot while this board stays powered. Even an identical
+         * ports_set must start a fresh baseline for that new receiver. */
+        inputs.mask = 0;
         if (previous_rgb != settings.rgb_mask || previous_inputs != settings.input_mask)
             ports_apply(previous_rgb);
         else
@@ -320,7 +369,9 @@ static unsigned char process_request(const volatile unsigned char *line,
     } else if (update.kind == SERVO_WRITE_RGB) {
         unsigned char mask = (unsigned char)(1u << update.index);
         const RgbSettings *rgb = &settings.rgb[update.index];
-        rgb_epoch[update.index] = rgb_clock >> 1;
+        rgb_priming &= (unsigned char)~mask;
+        rgb_epoch[update.index] = rgb_clock;
+        rgb_elapsed[update.index] = 0;
         if (rgb->effect != RGB_SOLID && rgb->brightness) rgb_animated |= mask;
         else rgb_animated &= (unsigned char)~mask;
         rgb_pending |= mask;
@@ -402,6 +453,24 @@ static void usb_cdc_poll(void)
     }
 }
 
+static void input_poll(void)
+{
+    unsigned char length, i;
+    /* Do not block the 50 Hz ISR or interleave an event with a reply.
+     * UART4 owns the live stream. A stalled USB host can miss frames. */
+    if (!settings.input_mask || input_tick == rgb_clock || request_ready) return;
+    input_tick = rgb_clock;
+    length = servo_sample_inputs(&inputs, settings.input_mask, P2, response);
+    if (!length) return;
+    uart4_send_response(length);
+    if (DeviceState == USB_STATE_CONFIGURED && !bUsbInBusy && !bUsbOutReady &&
+        cdc_tx_offset == cdc_tx_length) {
+        for (i = 0; i < length; ++i) cdc_response[i] = response[i];
+        cdc_tx_offset = 0;
+        cdc_tx_length = length;
+    }
+}
+
 void main(void)
 {
     unsigned char response_length;
@@ -432,6 +501,7 @@ void main(void)
             uart4_send_response(response_length);
         }
         usb_cdc_poll();
+        input_poll();
         if (rgb_pending || rgb_animated) rgb_idle();
     }
 }

@@ -10,6 +10,7 @@ void ReleaseBluetoothMemory();
 void StartBluetooth();
 bool BluetoothRunning();
 void StartLan();
+bool LanPowerSave(bool enabled);
 // Application thread. Show the current station IP and return it for the control URL.
 std::string ShowWifiAddress();
 cJSON* RemoteStatus();

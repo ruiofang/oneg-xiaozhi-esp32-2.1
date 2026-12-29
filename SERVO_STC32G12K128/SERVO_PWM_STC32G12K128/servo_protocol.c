@@ -11,7 +11,7 @@ enum {
     FIELD_ID, FIELD_CMD, FIELD_CH1, FIELD_CH2, FIELD_CH3, FIELD_CH4,
     FIELD_ENABLE, FIELD_R, FIELD_G, FIELD_B, FIELD_BRIGHTNESS, FIELD_COUNT,
     FIELD_CHANNEL, FIELD_RGB_MASK, FIELD_INPUT_MASK, FIELD_SPIN_MASK, FIELD_MS, FIELD_EFFECT,
-    FIELD_UNKNOWN
+    FIELD_ON_MS, FIELD_OFF_MS, FIELD_UNKNOWN
 };
 
 enum { CMD_UNKNOWN, CMD_GET, CMD_SET, CMD_RGB_GET, CMD_RGB_SET, CMD_PORTS_GET, CMD_PORTS_SET,
@@ -93,6 +93,8 @@ static unsigned char field_index(const JsonInput *key)
     if (matches(key, "spin_mask")) return FIELD_SPIN_MASK;
     if (matches(key, "ms")) return FIELD_MS;
     if (matches(key, "effect")) return FIELD_EFFECT;
+    if (matches(key, "on_ms")) return FIELD_ON_MS;
+    if (matches(key, "off_ms")) return FIELD_OFF_MS;
     return FIELD_UNKNOWN;
 }
 
@@ -150,7 +152,9 @@ static const char *parse_request(ServoSettings *settings, InputPtr request,
 
     const unsigned char header_fields = (1u << FIELD_ID) | (1u << FIELD_CMD);
     const unsigned short pwm_fields = (1u << FIELD_R) - (1u << FIELD_CH1);
-    const unsigned long rgb_fields = ((1UL << FIELD_CHANNEL) - (1UL << FIELD_R)) | (1UL << FIELD_EFFECT);
+    const unsigned long time_fields = (1UL << FIELD_ON_MS) | (1UL << FIELD_OFF_MS);
+    const unsigned long rgb_fields = ((1UL << FIELD_CHANNEL) - (1UL << FIELD_R)) |
+                                     (1UL << FIELD_EFFECT) | time_fields;
     const unsigned short port_fields = (1u << FIELD_RGB_MASK) | (1u << FIELD_INPUT_MASK);
     const unsigned short pulses = (1u << FIELD_ENABLE) - (1u << FIELD_CH1);
     unsigned short spin;
@@ -212,7 +216,7 @@ static const char *parse_request(ServoSettings *settings, InputPtr request,
         return fields ? "invalid_request" : 0;
     }
     if (*command == CMD_PORTS_SET) {
-        static const RgbSettings off = RGB_DEFAULTS;
+        static const RgbSettings preset = RGB_DEFAULTS;
         spin = (fields & (1UL << FIELD_SPIN_MASK)) ? values[FIELD_SPIN_MASK] : 0;
         if (spin > SERVO_ALL_CHANNELS) return "invalid_value";
         if ((fields & port_fields) != port_fields ||
@@ -233,7 +237,7 @@ static const char *parse_request(ServoSettings *settings, InputPtr request,
         settings->drive_mask = 0;
         for (i = 0; i < SERVO_CHANNEL_COUNT; ++i) {
             settings->release_ticks[i] = 0;
-            if ((settings->rgb_mask ^ values[FIELD_RGB_MASK]) & (1u << i)) settings->rgb[i] = off;
+            if ((settings->rgb_mask ^ values[FIELD_RGB_MASK]) & (1u << i)) settings->rgb[i] = preset;
             if (spin & (1u << i)) {
                 settings->neutral_us[i] = values[FIELD_CH1 + i];
                 settings->pulse_us[i] = values[FIELD_CH1 + i];
@@ -314,13 +318,25 @@ static const char *parse_request(ServoSettings *settings, InputPtr request,
     if ((fields & (1u << FIELD_BRIGHTNESS)) && values[FIELD_BRIGHTNESS] > 100u) return "invalid_value";
     if ((fields & (1u << FIELD_COUNT)) &&
         (values[FIELD_COUNT] < 1u || values[FIELD_COUNT] > RGB_MAX_COUNT)) return "invalid_value";
-    if ((fields & (1UL << FIELD_EFFECT)) && values[FIELD_EFFECT] > RGB_BREATHE) return "invalid_value";
+    if ((fields & (1UL << FIELD_EFFECT)) && values[FIELD_EFFECT] > RGB_BLINK) return "invalid_value";
 
     rgb = &settings->rgb[*index];
     /* Older clients send a colour without an effect. A brightness-only edit
      * (including off) leaves the chosen effect intact. */
-    if (fields & (1UL << FIELD_EFFECT)) rgb->effect = field_byte(values[FIELD_EFFECT]);
-    else if (fields & ((1u << FIELD_R) | (1u << FIELD_G) | (1u << FIELD_B))) rgb->effect = RGB_SOLID;
+    selected = rgb->effect;
+    if (fields & (1UL << FIELD_EFFECT)) selected = field_byte(values[FIELD_EFFECT]);
+    else if (fields & ((1u << FIELD_R) | (1u << FIELD_G) | (1u << FIELD_B))) selected = RGB_SOLID;
+    if (fields & time_fields) {
+        if ((fields & time_fields) != time_fields || selected < RGB_BREATHE) return "invalid_request";
+        if (values[FIELD_ON_MS] < RGB_MIN_STAGE_MS || values[FIELD_ON_MS] > RGB_MAX_STAGE_MS ||
+            values[FIELD_OFF_MS] < RGB_MIN_STAGE_MS || values[FIELD_OFF_MS] > RGB_MAX_STAGE_MS ||
+            values[FIELD_ON_MS] + values[FIELD_OFF_MS] < RGB_MIN_CYCLE_MS) return "invalid_value";
+        rgb->on_ms = values[FIELD_ON_MS];
+        rgb->off_ms = values[FIELD_OFF_MS];
+    } else if (selected != rgb->effect || (fields & (1UL << FIELD_EFFECT))) {
+        rgb->on_ms = rgb->off_ms = selected == RGB_BLINK ? 500u : 0u;
+    }
+    rgb->effect = selected;
     if (fields & (1u << FIELD_R)) rgb->r = field_byte(values[FIELD_R]);
     if (fields & (1u << FIELD_G)) rgb->g = field_byte(values[FIELD_G]);
     if (fields & (1u << FIELD_B)) rgb->b = field_byte(values[FIELD_B]);
@@ -352,6 +368,41 @@ static char *write_uint16(char *out, unsigned short value)
     return out;
 }
 
+unsigned char servo_sample_inputs(ServoInputs *state, unsigned char mask,
+                                  unsigned char levels, char *out)
+{
+    unsigned char changed;
+    char *start = out;
+    levels &= mask;
+    if (!mask || mask != state->mask) {
+        state->mask = mask;
+        state->previous = levels;
+        state->ready = 0;
+        return 0;
+    }
+    /* Each pin debounces independently. The first snapshot never counts
+     * as a press, even if a button is held through power-up. */
+    if (!state->ready && levels != state->previous) {
+        state->previous = levels;
+        return 0;
+    }
+    changed = (levels ^ state->stable) & ~(levels ^ state->previous) & mask;
+    state->previous = levels;
+    if (!state->ready) {
+        state->ready = 1;
+        state->stable = levels;
+        changed = 0;
+    } else {
+        if (!changed) return 0;
+        state->stable ^= changed;
+    }
+    out = write_uint16(write_text(out, "{\"event\":\"io\",\"input_mask\":"), mask);
+    out = write_uint16(write_text(out, ",\"levels\":"), state->stable);
+    out = write_uint16(write_text(out, ",\"changed\":"), changed);
+    out = write_text(out, "}\n");
+    return (unsigned char)(out - start);
+}
+
 unsigned char servo_process_request(ServoSettings *settings, InputPtr request,
                                     unsigned char length, char *response,
                                     unsigned char levels, ServoUpdate *update)
@@ -375,7 +426,7 @@ unsigned char servo_process_request(ServoSettings *settings, InputPtr request,
         out = write_text(out, error);
         out = write_text(out, "\"}\n");
     } else if (command == CMD_INFO) {
-        out = write_text(out, ",\"ok\":true,\"app\":\"ONE-G-STC32G12K128\",\"build\":\"" SERVO_BUILD_ID "\",\"max_effect\":2}\n");
+        out = write_text(out, ",\"ok\":true,\"app\":\"ONE-G-STC32G12K128\",\"build\":\"" SERVO_BUILD_ID "\",\"max_effect\":3,\"io\":1}\n");
     } else if (command == CMD_PORTS_GET || command == CMD_PORTS_SET) {
         if (command == CMD_PORTS_SET) update->kind = SERVO_WRITE_PORTS;
         out = write_uint16(write_text(out, ",\"ok\":true,\"rgb_mask\":"), settings->rgb_mask);
@@ -396,6 +447,10 @@ unsigned char servo_process_request(ServoSettings *settings, InputPtr request,
         out = write_uint16(write_text(out, ",\"brightness\":"), rgb->brightness);
         out = write_uint16(write_text(out, ",\"count\":"), rgb->count);
         out = write_uint16(write_text(out, ",\"effect\":"), rgb->effect);
+        if (rgb->on_ms) {
+            out = write_uint16(write_text(out, ",\"on_ms\":"), rgb->on_ms);
+            out = write_uint16(write_text(out, ",\"off_ms\":"), rgb->off_ms);
+        }
         out = write_text(out, "}\n");
     } else {
         if (command == CMD_SET) update->kind = SERVO_WRITE_PWM;

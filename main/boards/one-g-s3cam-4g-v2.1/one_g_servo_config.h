@@ -7,6 +7,7 @@
 
 #include <esp_http_server.h>
 #include <cJSON.h>
+#include "one_g_inputs.h"
 
 namespace one_g_servo {
 
@@ -24,7 +25,10 @@ enum class Role { Unused, LeftHand, RightHand, LeftFoot, RightFoot, Neck, Tail, 
 enum class PortMode { Servo, Rgb, Input, Spin };
 enum class Wheel { Independent, Left, Right };
 inline constexpr int kMaxLeds = 60;
-inline constexpr int kMaxLightEffect = 2;
+inline constexpr int kMaxLightEffect = 3;
+inline constexpr int kMinLightStageMs = 100;
+inline constexpr int kMaxLightStageMs = 30000;
+inline constexpr int kMinLightCycleMs = 500;
 inline constexpr int kWebDriveMs = 400;
 inline constexpr int kMaxDriveMs = 3000;
 
@@ -40,13 +44,30 @@ struct SpinConfig {
     }
 };
 
+struct LightTiming {
+    int on_ms, off_ms;
+    constexpr bool Valid() const {
+        return on_ms >= kMinLightStageMs && on_ms <= kMaxLightStageMs &&
+               off_ms >= kMinLightStageMs && off_ms <= kMaxLightStageMs &&
+               on_ms + off_ms >= kMinLightCycleMs;
+    }
+};
+
 struct RgbConfig {
     int r = 255;
     int g = 128;
     int b = 0;
-    int brightness = 0;
+    int brightness = 30;
     int led_count = kMaxLeds;
-    int effect = 0;  // 0 solid, 1 travelling rainbow, 2 single-colour breathing
+    int effect = 1;  // 0 solid, 1 travelling rainbow, 2 breathe, 3 blink
+    LightTiming breathe{1000, 1000};
+    LightTiming blink{500, 500};
+    LightTiming Timing() const { return effect == 2 ? breathe : blink; }
+    void SetTiming(LightTiming timing) {
+        if ((effect != 2 && effect != 3) || !timing.Valid())
+            throw std::invalid_argument("呼吸或闪烁每段 100～30000 ms，合计至少 500 ms");
+        (effect == 2 ? breathe : blink) = timing;
+    }
 };
 
 struct ServoAction {
@@ -69,12 +90,13 @@ struct ServoChannel {
     PortMode mode = PortMode::Servo;
     RgbConfig light{};
     SpinConfig spin{};
+    InputRule input{};
 };
 
+inline constexpr int kDefaultPin = 123456;
 struct RemoteConfig {
-    // The local webpage is the default. Both transports require a configured PIN.
     bool bluetooth = false;
-    int pin = 0;
+    int pin = kDefaultPin;
 };
 
 struct DollConfig {

@@ -125,10 +125,21 @@ ServoAction ReadAction(const cJSON* entry) {
 }
 
 RgbConfig ReadLight(const cJSON* entry) {
-    return {ReadInt(entry, "r", 0, 255), ReadInt(entry, "g", 0, 255),
+    RgbConfig light{ReadInt(entry, "r", 0, 255), ReadInt(entry, "g", 0, 255),
             ReadInt(entry, "b", 0, 255), ReadInt(entry, "brightness", 0, 100),
             ReadInt(entry, "led_count", 1, kMaxLeds),
             cJSON_HasObjectItem(entry, "effect") ? ReadInt(entry, "effect", 0, kMaxLightEffect) : 0};
+    auto timing = [&](const char* first, const char* second, LightTiming fallback) {
+        if (!cJSON_HasObjectItem(entry, first) && !cJSON_HasObjectItem(entry, second)) return fallback;
+        LightTiming value{ReadInt(entry, first, kMinLightStageMs, kMaxLightStageMs),
+                          ReadInt(entry, second, kMinLightStageMs, kMaxLightStageMs)};
+        if (!value.Valid()) throw std::invalid_argument("灯效一轮时间至少 500 ms");
+        return value;
+    };
+    // A saved car3/io1 breath takes exactly 96 frames at 25 fps.
+    light.breathe = timing("rise_ms", "fall_ms", light.effect == 2 ? LightTiming{1920,1920} : light.breathe);
+    light.blink = timing("on_ms", "off_ms", light.blink);
+    return light;
 }
 
 DollConfig ParseConfig(const std::string& text, bool allow_legacy = false, RemoteConfig remote = {}) {
@@ -202,6 +213,13 @@ DollConfig ParseConfig(const std::string& text, bool allow_legacy = false, Remot
         if (cJSON_GetObjectItemCaseSensitive(entry, "mode")) {
             channel.mode = static_cast<PortMode>(ReadInt(entry, "mode", 0, 3));
             channel.light = ReadLight(entry);
+            // Old images serialized the unused 0% solid placeholder on every
+            // servo and input. Never migrate an actual strip, even if dark.
+            const auto& l = channel.light;
+            if (allow_legacy && channel.mode != PortMode::Rgb &&
+                !cJSON_HasObjectItem(entry, "rise_ms") && !cJSON_HasObjectItem(entry, "on_ms") &&
+                !l.brightness && !l.effect && l.r == 255 && l.g == 128 && !l.b && l.led_count == kMaxLeds)
+                channel.light = RgbConfig{};
         }
         if (channel.mode == PortMode::Spin || cJSON_HasObjectItem(entry, "wheel")) {
             const auto* reverse = cJSON_GetObjectItemCaseSensitive(entry, "spin_reversed");
@@ -215,12 +233,35 @@ DollConfig ParseConfig(const std::string& text, bool allow_legacy = false, Remot
                 right += channel.spin.wheel == Wheel::Right;
             }
         }
+        if (channel.mode == PortMode::Input && cJSON_HasObjectItem(entry, "io_action")) {
+            auto& rule = channel.input;
+            rule.follow = ReadInt(entry, "io_type", 0, 1);
+            rule.high = ReadInt(entry, "active_level", 0, 1);
+            rule.action = static_cast<InputAction>(ReadInt(entry, "io_action", 0, int(InputAction::Wake)));
+            if (rule.action == InputAction::Servo) {
+                rule.target = ReadInt(entry, "io_target", 1, kChannels);
+                rule.active_deg = ReadInt(entry, "active_deg", -kMaxAngle, kMaxAngle);
+                rule.rest_deg = ReadInt(entry, "rest_deg", -kMaxAngle, kMaxAngle);
+            }
+        }
         if (!ValidCalibration(channel)) {
             throw std::invalid_argument(label + ": expected low PWM < center PWM < high PWM");
         }
         if (!ValidCustomName(channel)) {
             throw std::invalid_argument(label + ": custom name is empty or reserved");
         }
+    }
+    int assigned = 0;
+    for (const auto& channel : config.channels) {
+        const auto& rule = channel.input;
+        if (rule.action != InputAction::Servo) continue;
+        const auto& servo = config.channels[rule.target - 1];
+        if (servo.mode != PortMode::Servo || (assigned & (1 << rule.target)))
+            throw std::invalid_argument("每路联动需选择独立的普通定位舵机");
+        assigned |= 1 << rule.target;
+        if (rule.active_deg < servo.min_deg || rule.active_deg > servo.max_deg ||
+            rule.rest_deg < servo.min_deg || rule.rest_deg > servo.max_deg)
+            throw std::invalid_argument("联动角度超出目标舵机的限位");
     }
     if (config.car_mode && (left == 0 || left != right)) {
         throw std::invalid_argument("小车模式需要一左一右或两左两右的 360° 舵机");
@@ -229,9 +270,14 @@ DollConfig ParseConfig(const std::string& text, bool allow_legacy = false, Remot
 }
 
 DollConfig LoadConfig() {
+    // Missing settings are a first boot. A damaged record must never replace
+    // a user's private PIN with the public factory PIN.
+    auto unavailable = BuildDefaults();
+    unavailable.remote.pin = 0;
     nvs_handle_t nvs;
-    if (nvs_open(kNamespace, NVS_READONLY, &nvs) != ESP_OK) {
-        return BuildDefaults();
+    auto opened = nvs_open(kNamespace, NVS_READONLY, &nvs);
+    if (opened != ESP_OK) {
+        return opened == ESP_ERR_NVS_NOT_FOUND ? BuildDefaults() : unavailable;
     }
     std::string text;
     size_t size = 0;
@@ -251,7 +297,7 @@ DollConfig LoadConfig() {
             ESP_LOGW(kTag, "Invalid stored doll configuration: %s", e.what());
         }
     }
-    return BuildDefaults();
+    return result == ESP_ERR_NVS_NOT_FOUND ? BuildDefaults() : unavailable;
 }
 
 struct ConfigState {
@@ -298,6 +344,7 @@ JsonText SerializeConfig(const DollConfig& config, bool include_channel_labels) 
     // Never include the control code in a portal or LAN response.
     if (include_channel_labels) {
         cJSON_AddBoolToObject(root.get(), "pin_set", config.remote.pin != 0);
+        cJSON_AddBoolToObject(root.get(), "default_pin", config.remote.pin == kDefaultPin);
 #ifdef CONFIG_BT_NIMBLE_ENABLED
         cJSON_AddBoolToObject(root.get(), "ble_available", true);
 #else
@@ -318,6 +365,14 @@ JsonText SerializeConfig(const DollConfig& config, bool include_channel_labels) 
             !cJSON_AddStringToObject(entry, "connector", kServoConnectors[i]))) {
             return {nullptr, cJSON_free};
         }
+        const auto& rule = channel.input;
+        if (channel.mode == PortMode::Input &&
+            (!cJSON_AddNumberToObject(entry, "io_type", rule.follow) ||
+             !cJSON_AddNumberToObject(entry, "active_level", rule.high) ||
+             !cJSON_AddNumberToObject(entry, "io_action", int(rule.action)) ||
+             !cJSON_AddNumberToObject(entry, "io_target", rule.target) ||
+             !cJSON_AddNumberToObject(entry, "active_deg", rule.active_deg) ||
+             !cJSON_AddNumberToObject(entry, "rest_deg", rule.rest_deg))) return {nullptr, cJSON_free};
         if (!cJSON_AddNumberToObject(entry, "mode", static_cast<int>(channel.mode)) ||
             !cJSON_AddNumberToObject(entry, "wheel", static_cast<int>(channel.spin.wheel)) ||
             !cJSON_AddBoolToObject(entry, "spin_reversed", channel.spin.reversed) ||
@@ -329,6 +384,10 @@ JsonText SerializeConfig(const DollConfig& config, bool include_channel_labels) 
             !cJSON_AddNumberToObject(entry, "b", channel.light.b) ||
             !cJSON_AddNumberToObject(entry, "brightness", channel.light.brightness) ||
             !cJSON_AddNumberToObject(entry, "effect", channel.light.effect) ||
+            !cJSON_AddNumberToObject(entry, "rise_ms", channel.light.breathe.on_ms) ||
+            !cJSON_AddNumberToObject(entry, "fall_ms", channel.light.breathe.off_ms) ||
+            !cJSON_AddNumberToObject(entry, "on_ms", channel.light.blink.on_ms) ||
+            !cJSON_AddNumberToObject(entry, "off_ms", channel.light.blink.off_ms) ||
             !cJSON_AddNumberToObject(entry, "role", static_cast<int>(channel.role)) ||
             !cJSON_AddBoolToObject(entry, "reversed", channel.direction < 0) ||
             !cJSON_AddNumberToObject(entry, "min_deg", channel.min_deg) ||

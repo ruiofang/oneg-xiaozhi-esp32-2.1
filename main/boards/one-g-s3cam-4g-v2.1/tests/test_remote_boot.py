@@ -128,6 +128,8 @@ namespace one_g_control {
     void StartBluetooth() { assert(network == 1); ++ble; }
     void ReleaseBluetoothMemory() { assert(network == 0); ++released; }
 }
+void StartOneGInputs() { assert(network == 0); }
+void EnableOneGInputActions() { assert(network == 1); }
 struct DualNetworkBoard { virtual void StartNetwork() { ++network; } };
 struct Board : DualNetworkBoard {
     struct { bool use_modem; } hardware_;

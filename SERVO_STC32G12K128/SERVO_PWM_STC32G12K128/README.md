@@ -4,7 +4,7 @@
 
 P20～P23 可分别使用 50 Hz 定位舵机、360° 连续旋转舵机、WS2812 灯带或高阻数字输入。默认都是定位舵机，PWM 关闭。详见[接口配置](../../docs/ONE-G/doc/扩展板接口配置.md)和[小车、手机遥控及蓝牙指令表](../../docs/ONE-G/doc/手机遥控与小车.md)。
 
-**20261228-car3 支持流动彩虹和呼吸灯。** 升级 STC 后，用 `info` 确认 `build` 为 `20261228-car3`，并检查 `max_effect` 为 2。安装配套 ESP32 主控应用后，可在热点和手机上选灯效、进入独立驾驶页。只用扩展板 USB 调试时无需主控。
+**20261229-rgb1 本地测试版**保留 io1 的输入变化上报，新增闪烁灯。呼吸和闪烁的两段时间都能分别设置。用 `info` 确认 `build` 为 `20261229-rgb1`，`io` 为 1，`max_effect` 为 3。安装配套 ESP32 主控应用后，可在热点和手机上选灯效、进入独立驾驶页。只用扩展板 USB 调试时无需主控。
 
 **20261228-car2 修复了接口设置和灯光写入失效。** 使用原生构建的 `20261228-car1` 时，部分 16 位参数截为 8 位会取错字节。例如将 CH1 设为灯带时，`ports_set` 回复成功，实际 `rgb_mask` 仍为 0。请升级 STC。旧主控可继续用单色常亮。新版主控还可在配网页点 **检测扩展板** 读取 STC 版本和四路实际模式。
 
@@ -42,16 +42,58 @@ USB-C 朝下时，顶部四个 PWM 接头按下表从左到右排列。[舵机�
 2. 用 STC-ISP 选择 `STC32G12K128`，内部 IRC 设为 **24.000 MHz**，加载该 HEX。使用 USB ISP 时，按住板上 SW1（P3.2）并给扩展板重新上电，等 STC-ISP 识别到 USB Writer 后松开 SW1，再开始下载。
 3. 烧录后通过 USB CDC 或 H6 发送下方 `get` 报文。复位后应读到四路 1500 µs、`enable_mask:0`。
 
-## Windows 单文件升级器
+## Linux 和 Windows 单文件升级器
 
-使用 Windows 10/11 x64，双击 `ONE-G-STC-Upgrade.exe`。工具自带 Python、串口和 HID 库以及配套的 `servo_pwm.hex`。只升级 STC32G12K128 扩展板，ESP32-S3 另用主控固件升级入口。
+下载[扩展板升级器](https://ruiofang.github.io/oneg-ai-toy-guide/#stc-upgrade)，或打开刷机包的 `STC/` 目录。程序内置 Python、Tcl/Tk、串口和 HID 库以及 `servo_pwm.hex`。只升级 STC32G12K128 扩展板，ESP32-S3 另用主控固件升级入口。
 
-1. 断电，拔下舵机、车轮、灯带和主控连接。关闭占用串口的其他软件。用 USB 数据线连接扩展板的 USB-C。一次只接一块目标板。
-2. 点 **刷新设备**。正在运行新版应用时可看到 COM 口，进入 ISP 时可看到 USB Writer。**读取设备** 只读取应用版本或芯片信息。
-3. 确认选用内置固件，点 **开始升级** 并确认。支持 `@STCISP#` 的应用会自动切换到 Writer，工具按物理 USB 位置跟踪同一块板。旧应用不能切换时，拔下 USB，点 **刷新设备**，用自动识别开始升级，在 60 秒内按住 SW1 再插 USB，识别为 USB Writer 后松开。已进入 Writer 时也可直接选择它。
-4. 擦写开始后不要拔线。工具检查芯片 ID、IRC、每个写入块的应答和完成应答。复位后等待同一 USB 位置的 CDC 应用回复 `info`。只有应用名和预期版本匹配才显示 **升级成功**。如果显示 **写入完成，应用未确认**，松开 SW1，重新上电，点 **刷新设备 → 读取设备** 检查应用标识。当前配套构建为 `20261228-car3`。确认版本不等同于逐字节读回 Flash。
+- Linux x86_64 桌面版（在 Ubuntu 22.04 构建和测试）解压后双击 `ONE-G-STC-Upgrade`，或在所在目录运行 `./ONE-G-STC-Upgrade`。若解压后没有执行权限，先运行 `chmod +x ONE-G-STC-Upgrade`。无需激活 Conda 或安装 Python 包。
+- Windows 10/11 x64 双击 `ONE-G-STC-Upgrade.exe`。
+
+**正常通过 USB CDC 直接下载，全程无需按 SW1。**
+
+![STC 扩展板只接底部 USB-C 数据线，顶部四路和右侧 H6 留空](../DOC/STC-USB-CDC.jpg)
+
+1. 两板断电，断开 H6、舵机、车轮、灯带和按键。关闭占用串口的软件。按图用 USB 数据线只连接一块扩展板。
+2. 点 **刷新设备**，选择扩展板的 `/dev/ttyACM*` 或 COM 串口。可点 **读取设备** 核对运行版本。若已是 `20261229-rgb1` 即可跳过升级。显示 `unknown_command` 表示当前程序不支持 `info` 查版本，仍可先尝试 CDC 下载。内置固件版本只表示写入目标。
+3. 选用内置固件，点 **开始升级** 并确认。工具通过 CDC 发送 `@STCISP#`，在同一个物理 USB 位置跟踪自动切换后的 Writer。擦写开始后不要拔线。
+4. 工具检查芯片 ID、IRC、每个写入块的应答和完成应答。复位后等待同一 USB 位置的 CDC 应用回复 `info`。只有应用名和预期版本匹配才显示 **升级成功**。如果显示 **写入完成，应用未确认**，等操作结束后重新上电，点 **刷新设备 → 读取设备** 检查应用标识。确认版本不等同于逐字节读回 Flash。
+
+<details>
+<summary>没有 CDC 串口或自动切换失败时手动进入 USB Writer</summary>
+
+先检查数据线、串口占用和权限。确认工具已停止、没有正在写入，再断开 USB。按住图中 USB-C 右侧标有 `P32` 的按键（SW1）插入 USB，识别到 USB Writer 后松开。点 **刷新设备**，选择对应 Writer，点 **开始升级** 并确认。
+
+</details>
 
 **选择文件** 可选用兼容的 Intel HEX，工具校验记录、地址范围和复位入口。外部 HEX 没有 ONE-G 应用标识时不能自动确认运行版本。点 **恢复内置** 返回随包固件。若 Windows 因缺少 USB 位置而拒绝自动切换，请使用上面的 SW1 方法。
+
+### Linux 命令行
+
+下列命令分别进行离线自检、列举设备、只读查询运行版本。请将示例串口改为实际设备。自检显示的是内置 HEX 的版本，列举设备不会打开串口。
+
+```bash
+./ONE-G-STC-Upgrade --check
+./ONE-G-STC-Upgrade --list
+./ONE-G-STC-Upgrade status --port /dev/ttyACM0
+```
+
+确认要擦写目标板后，运行 `./ONE-G-STC-Upgrade flash-cdc --port /dev/ttyACM0`。手动进入 USB Writer 时改用 `./ONE-G-STC-Upgrade flash`。两者默认使用内置 HEX，可在末尾指定其他 HEX。命令行写入不会再次询问。使用 `probe --port` 会进入 ISP，只查版本请用 `status`。
+
+### 重建 Linux 升级器和调试器
+
+在 Ubuntu 22.04 x86_64 和本工程目录执行以下命令。已有目标固件时可跳过原生编译，最后一步加 `--firmware /path/to/servo_pwm.hex`。输出为 `build/linux/ONE-G-STC-Upgrade`，构建脚本会比对内置 HEX 并在隔离的环境变量下运行离线自检。
+
+```bash
+./build-native.sh
+sudo apt install python3-venv python3-tk python3-hid python3-serial libpython3.10 binutils
+/usr/bin/python3 -m venv --system-site-packages build/venv-upgrade
+build/venv-upgrade/bin/python -m pip install pyinstaller==6.15.0
+build/venv-upgrade/bin/python build_linux.py
+```
+
+要打包独立的 USB 调试器，给同一环境安装 `tools/requirements.txt`，运行 `build/venv-upgrade/bin/python build_linux.py --debugger`。输出 `build/linux/ONE-G-STC-Debug`。用 `./ONE-G-STC-Debug --check` 离线检查 Qt 界面、串口库和灯效控件。调试器不包含固件，也不执行下载。
+
+### 重建 Windows 升级器和调试器
 
 在 Linux 工作站重建 EXE 需要 Python 3.10+、Go 和本项目批量烧录工具的 Windows x64 运行包。`build_windows.py` 从运行包取 Python 3.13、Tk 与 PySerial，使用固定 SHA-256 的 [hidapi 0.16.0 Windows x64 wheel](https://pypi.org/project/hidapi/0.16.0/#files)，不包含 ESP32 镜像。默认输出为 `build/windows/ONE-G-STC-Upgrade.exe`。
 
@@ -101,12 +143,16 @@ cd "$stc_project"
 ./build-native.sh
 ```
 
-安装下载依赖后，先运行 `./flash-native.sh`。它会等待 USB Writer，发现后自动开始烧录。首次下载或板上固件不支持 CDC 进入 ISP 时，按住 SW1 给扩展板重新上电，识别后松开 SW1。默认等待 60 秒，可用 `--wait-timeout 120` 延长、用 `--wait-timeout 0` 立即检查，或按 Ctrl+C 退出。
+普通升级优先用 `./flash-cdc.sh`，无需按键。默认使用 `/dev/ttyACM0` 和 `build/native/servo_pwm.hex`。需要指定其他串口或固件时，用 `./flash-cdc.sh --port /dev/ttyACM1 /path/to/firmware.hex`。请确认目标，以下命令会写入固件。
 
 ```bash
 sudo apt install python3-hid python3-serial
-./flash-native.sh
+./flash-cdc.sh
 ```
+
+工具会通过 CDC 发送进入 ISP 的命令，只跟踪同一 USB 端口重新出现的 HID Writer，再写入 HEX。`./probe-native.sh --port /dev/ttyACM0` 可验证 CDC 切换并识别芯片。若需要仅切换模式，可以用 `./boot-isp.sh /dev/ttyACM0`。一次操作只能指定 `--port` 或 `--path` 其中之一。Linux 原生固件已在 ISP 7.4.2U、IRC 24 MHz 的 STC32G12K128 上验证 CDC 切换。旧固件若切换超时，先用 SW1 进入 HID 并写入新版固件一次。[STC32G 技术手册，USB 不停电下载](https://stcmicro.com/datasheet/stc32g-cn.pdf#page=130)
+
+仅在没有 CDC 或自动切换失败时用 `./flash-native.sh` 等待 USB Writer。按住 SW1 给扩展板重新上电，识别后松开，工具发现 Writer 即开始烧录。默认等待 60 秒，可用 `--wait-timeout 120` 延长，`--wait-timeout 0` 立即检查，或按 Ctrl+C 退出。
 
 批量烧录时加 `--loop`。每轮写入完成后，换上下一块板，按住 SW1 重新上电即可。同一个 USB Writer 连接只尝试一次，写入失败时拔下该板即可继续。默认持续等待换板，按 Ctrl+C 结束并查看完成和失败次数。需要限制每轮等待时可加 `--wait-timeout 120`。
 
@@ -115,20 +161,13 @@ sudo apt install python3-hid python3-serial
 ./flash-native.sh --loop /path/to/firmware.hex
 ```
 
-已经运行支持 `@STCISP#` 的 CDC 固件时，可以用 `flash-cdc.sh` 直接下载。默认使用 `/dev/ttyACM0` 和 `build/native/servo_pwm.hex`。烧录前用 `python3 stc.py status` 检查实际端口和版本。
-
-```bash
-./flash-cdc.sh
-./flash-cdc.sh --port /dev/ttyACM1 /path/to/firmware.hex
-```
-
-工具会通过 CDC 发送进入 ISP 的命令，只跟踪同一 USB 端口重新出现的 HID Writer，再写入 HEX。`./probe-native.sh --port /dev/ttyACM0` 可验证 CDC 切换并识别芯片。若需要仅切换模式，可以用 `./boot-isp.sh /dev/ttyACM0`。一次操作只能指定 `--port` 或 `--path` 其中之一。Linux 原生固件已在 ISP 7.4.2U、IRC 24 MHz 的 STC32G12K128 上验证 CDC 切换。旧固件若切换超时，先用 SW1 进入 HID 并写入新版固件一次。[STC32G 技术手册，USB 不停电下载](https://stcmicro.com/datasheet/stc32g-cn.pdf#page=130)
-
 `probe-native.sh` 识别芯片和当前 IRC。`flash-native.sh` 默认烧录 `build/native/servo_pwm.hex`，也可传入其他 HEX 路径。工具在擦除程序区前检查 HEX 校验、代码地址和芯片型号，并校验每个 64 字节写入块及写入结束应答。ISP 7.4.xU 的 IRC 未设定或偏离 24 MHz 时，工具读取芯片的 24 MHz 出厂校准值，在烧录时自动写入并检查应答。若读不到受支持的校准值，工具会在擦除前退出，可用 AiCube-ISP 设定 24 MHz。写入完成后，可通过 CDC 发送 `{"id":1,"cmd":"get"}` 确认应用已启动。[STC 实验箱手册，USB ISP 预置频率](https://stcmicro.com/pdf/stc32g12k128box-v9.4.pdf#page=5)
 
 ISP 7.4.2U 实板已验证从 IRC 未设定烧录并复位后回读 `24.000 MHz`，应用重新枚举为 CDC 并响应 `get`。ISP 7.4.6U 实板已验证在 IRC 预先设为 24 MHz 时的固件写入和 CDC 枚举。
 
 这些脚本默认使用 `/usr/bin/python3`，可读取 Ubuntu 系统安装的 Python 包，也可通过 `STC_PYTHON` 指定虚拟环境的 Python。用 `--help` 查看各脚本接收的参数。
+
+直接使用 `stc.py` 时，Ubuntu 的 `python3-hid` 和 `python3-serial` 是 apt 包名。Conda 或 venv 中请使用当前解释器运行 `python3 -m pip install -r requirements-stc.txt`，对应的 pip 包为 `hidapi` 和 `pyserial`。旧下载包缺少该清单时可执行 `python3 -m pip install hidapi pyserial`。用 `python3 -c "import hid, serial; print(hid.device, serial.VERSION)"` 检查当前环境。上述依赖只用于源码版。
 
 系统能看到 STC USB Writer（`34bf:1001`）但当前桌面用户缺少读写权限时，探测和烧录脚本会请求一次系统管理员授权，安装 `70-stc-usb-writer.rules`，刷新当前下载器并自动重试。规则同时支持 libusb 和 hidraw。授权后工具仍以普通用户运行，后续插入同类下载器可直接使用。连接多个 Writer 时，用 `./probe-native.sh --path PATH` 和 `./flash-native.sh --path PATH` 指定枚举到的 HID 路径。
 
@@ -174,7 +213,7 @@ Linux 原生的 `stcgal -P stc8d` 可走 MCU 的串口 ISP，需单独接 P3.0�
 | MCP 工具 | 参数 |
 | --- | --- |
 | `self.servo.get_angles` | 无参数，读取各路模式，以及舵机用途、目标角度、校准值和启用状态 |
-| `self.rgb.set` | `channel` 为 1～4，`r`、`g`、`b` 各 0～255，默认各 255，`brightness` 为 0～100，默认 20。灯珠数按网页设置。 |
+| `self.rgb.set` | `channel` 为 1～4，`r`、`g`、`b` 各 0～255，默认各 255，`brightness` 为 0～100，默认 30。默认流动彩虹，指定颜色而省略灯效时常亮。呼吸灯与闪烁灯可同时传 `on_ms` 和 `off_ms`，否则沿用网页时长。灯珠数按网页设置。 |
 | `self.rgb.get` / `self.io.get` | 指定 `channel`，读取该路灯光设定或输入电平 |
 | `self.servo.set_angle` | `channel`（1–4）、`angle_deg`、可选 `enabled`。默认启动时启用目标通道，停留后按**运动后状态**处理。 |
 | `self.servo.set_after_motion` | `{"channel":4,"release":false}` 设置 CH4 运动后保持使能。默认 `release:true`，运动后停止 PWM。通道 0 可批量设置四路，保存后从下一次动作生效。 |
@@ -195,13 +234,13 @@ python3 -m pip install -r tools/requirements.txt
 python3 tools/qt5_servo_debugger.py
 ```
 
-连接时只读取版本、各路模式、输入和脉宽。**接口与 IO 测试** 支持临时分配用途和连续监测开关。**WS2812 灯光** 可逐路设灯效、颜色、灯珠数和最高亮度，试灯和关灯后自动回读确认。临时模式不会写入主控。重新上电后，主控会下发已保存的设置。
+连接时只读取版本、各路模式、输入和脉宽。**接口与 IO 测试** 支持临时分配用途和连续监测开关。**WS2812 灯光** 可逐路设灯效、颜色、灯珠数、最高亮度和两段时长，试灯和关灯后自动回读确认。临时模式不会写入主控。重新上电后，主控会下发已保存的设置。
 
 **定位舵机** 只操作当前的定位通道。已使能时，拖动滑块会驱动舵机。**关闭全部定位 PWM** 仅停止定位脉冲。断开串口或退出软件不会自动关灯或停止 PWM。更换外设前请先停止输出并断电。
 
 ## UART4 / USB CDC JSON 协议
 
-- UART4 使用 115200、8N1、无流控。两种接口都使用每行一条 ASCII JSON，行尾发送 LF（`0x0A`），也接受 CRLF。帧正文上限 192 字节。
+- UART4 使用 115200、8N1、无流控。两种接口都使用每行一条 ASCII JSON，行尾发送 LF（`0x0A`），也接受 CRLF。请求正文上限 192 字节。带两段时长的最长灯光回复含 LF 为 127 字节，接收行缓冲区至少 128 字节。
 - `id` 是 0–65535 的整数，回复回显请求 ID。主站收到回复后再发下一条。
 - 舵机命令 `cmd` 为 `get` 或 `set`。所有脉宽单位为 µs，固件允许 **500–2500** 用于舵机标定。使能掩码取值 0–15。
 - `set` 至少提供一个设置字段。校验通过后一起更新，四路脉宽在 PWM 周期边界生效。校验失败时保留当前设定。
@@ -224,6 +263,17 @@ python3 tools/qt5_servo_debugger.py
 
 失败回复含 `error` 字段，可能为 `invalid_request`、`invalid_value`、`unknown_command`、`wrong_mode` 或 `frame_too_long`。无法取出请求 ID 时为 `null`。
 
+### 输入变化上报
+
+从 io1 开始，STC 在每次成功的 `ports_set` 后重新采集初值，输入模式下约每 20 ms 采样，初值稳定后各路独立比较，连续两次一致才更新。UART4 主动发送完整快照，USB CDC 空闲时也发送。主站应按行区分事件与请求回复，收到以下无 ID 事件后继续等待对应 ID。USB 忙时可能漏报，需用 `ports_get` 读当前值。
+
+```json
+{"event":"io","input_mask":6,"levels":2,"changed":0}
+{"event":"io","input_mask":6,"levels":6,"changed":4}
+```
+
+CH1 至 CH4 对应 bit 0 至 bit 3。第一行 CH2 高、CH3 低，`changed=0` 表示初值。第二行 CH3 变为高。高低有效、一次触摸、舵机动作和表情均由主控判定。
+
 ### 接口模式、灯光和输入
 
 | 命令 | 请求字段 | 成功回复（另含 id 和 ok） |
@@ -233,32 +283,38 @@ python3 tools/qt5_servo_debugger.py
 | `ports_get` | 无 | 三个模式掩码、`enable_mask` 和输入电平位图 `levels`，只保留输入通道的位 |
 | `drive` | `ms` 为 100～3000，至少一个连续旋转通道的 `chN_us`，与本通道停转点相差不超过 500 µs | 四路脉宽、`enable_mask`、`drive_mask` |
 | `stop` | 无 | 同 `drive`，`drive_mask` 为 0 |
-| `rgb_set` | `channel` 为 1～4，另传至少一项 `r`、`g`、`b`（各 0～255）、`brightness`（0～100%）、`count`（1～60 颗）、`effect`（0～2） | `channel`、`r`、`g`、`b`、`brightness`、`count`、`effect` |
+| `rgb_set` | `channel` 为 1～4，另传至少一项 `r`、`g`、`b`（各 0～255）、`brightness`（0～100%）、`count`（1～60 颗）、`effect`（0～3）或一对 `on_ms`、`off_ms` | `channel`、`r`、`g`、`b`、`brightness`、`count`、`effect`。使用分段时间时另含 `on_ms`、`off_ms` |
 | `rgb_get` | `channel` 为 1～4 | 与 `rgb_set` 相同 |
 
 位图 bit 0～3 分别对应 CH1～CH4。更改模式会解除该路原有的 PWM 使能，切回定位舵机不会自动启动。对非定位通道发送 `set` 脉宽或使能、向非灯带通道发送灯光命令会整帧拒绝，返回 `wrong_mode`。`set` 的 `enable_mask:0` 只关闭定位 PWM，连续旋转用 `stop`，关灯用 `rgb_set` 的 `brightness:0`。换线前停车、关灯并断电。
 
-下面依次将 CH1 设为灯带、CH2 设为开关输入、CH3 和 CH4 保留舵机，再依次设置红色常亮、流动彩虹、红色呼吸，最后查询和关灯。可通过调试工具的 **接口与 IO 测试** 和 **WS2812 灯光** 页面完成相同操作。手动调试可在 USB CDC 或 UART4 逐条发送，工具的原始 JSON 框会自动填写 ID。
+下面依次将 CH1 设为灯带、CH2 设为开关输入、CH3 和 CH4 保留舵机，再依次设置红色常亮、流动彩虹、红色呼吸、红色闪烁，最后查询和关灯。可通过调试工具的 **接口与 IO 测试** 和 **WS2812 灯光** 页面完成相同操作。手动调试可在 USB CDC 或 UART4 逐条发送，工具的原始 JSON 框会自动填写 ID。
 
 ```json
 {"id":10,"cmd":"ports_set","rgb_mask":1,"input_mask":2}
 {"id":11,"cmd":"rgb_set","channel":1,"count":60,"r":255,"g":0,"b":0,"brightness":10}
 {"id":12,"cmd":"rgb_set","channel":1,"effect":1}
-{"id":13,"cmd":"rgb_set","channel":1,"effect":2}
-{"id":14,"cmd":"rgb_get","channel":1}
-{"id":15,"cmd":"ports_get"}
-{"id":16,"cmd":"rgb_set","channel":1,"brightness":0}
+{"id":13,"cmd":"rgb_set","channel":1,"effect":2,"on_ms":650,"off_ms":1350}
+{"id":14,"cmd":"rgb_set","channel":1,"effect":3,"on_ms":200,"off_ms":800}
+{"id":15,"cmd":"rgb_get","channel":1}
+{"id":16,"cmd":"ports_get"}
+{"id":17,"cmd":"rgb_set","channel":1,"brightness":0}
 ```
 
 | `effect` | 效果 | 选色与亮度 |
 | --- | --- | --- |
 | 0 | 单色常亮 | 全串使用指定 RGB，按亮度缩放 |
 | 1 | 流动彩虹 | 同一时刻沿全串分布一圈色相，向灯带末端流动。单颗时循环变色。保留选色但不参与配色 |
-| 2 | 呼吸灯 | 整串以选定颜色在熄灭与设定最高亮度之间渐变 |
+| 2 | 呼吸灯 | `on_ms` 渐亮，`off_ms` 渐暗，使用选定颜色和最高亮度 |
+| 3 | 闪烁灯 | `on_ms` 亮灯，`off_ms` 灭灯，整串同步 |
 
-亮度 0 关灯并停止周期刷新。只发亮度、数量或灯效时其余值保持不变。若发送任一颜色分量但未带 `effect`，自动切回常亮，兼容旧客户端。需要更换呼吸灯颜色时同时传 `"effect":2`。`rgb_get` 返回选定的颜色、最高亮度和灯效，无法测量实际发光。缩短灯串时第一帧尾部补黑，避免残亮。
+从其他模式切入灯带时，预设为 60 颗、流动彩虹、30%。`ports_set` 先清屏，等到 `rgb_set` 才开始播放，避免主控下发已保存的关灯状态前闪亮。只用 USB 时点调试器的「试灯」，或发送 `{"id":18,"cmd":"rgb_set","channel":1,"brightness":30}` 启动刚切入的预设。
 
-两种动态效果由 STC 自行刷新。复用 PWM 的 50 Hz 节拍，每两拍更新一次，目标 25 帧/秒，96 帧一轮约 3.84 秒。四路共用一个 180 字节 GRB 缓冲区，轮流输出。UART4 收到数据时可中断当前帧，处理完再重发，繁忙时跳过过期帧。主控只下发参数，无需持续发送灯带数据。
+**分段时间**用整数毫秒，`on_ms`、`off_ms` 必须同时传入，单段 100～30000，两段总和至少 500。只用于灯效 2、3。仅改时间可省略 `effect`，当前必须为呼吸或闪烁。每次明确指定 `effect` 却不带时间时，2 兼容旧 96 帧呼吸（约 3.84 秒，回复省略两段时间），3 使用 500 ms 亮、500 ms 灭。ESP32 热点配置独立保存呼吸 `rise_ms/fall_ms` 和闪烁 `on_ms/off_ms`，向 STC 只下发当前使用的一对。新设呼吸默认渐亮、渐暗各 1000 ms。
+
+亮度 0 关灯并停止周期刷新。只发亮度或数量时保持原灯效和分段时长。若发送任一颜色分量但未带 `effect`，自动切回常亮，兼容旧客户端。需要更换呼吸灯颜色时同时传 `"effect":2`。`rgb_get` 返回选定的颜色、最高亮度和灯效，无法测量实际发光。缩短灯串时第一帧尾部补黑，避免残亮。
+
+动态效果由 STC 使用 PWM 的 50 Hz 节拍自行刷新。彩虹和呼吸目标 25 帧/秒，彩虹 96 帧一轮约 3.84 秒。闪烁每 20 ms 判断一次，仅在亮灭切换或重试时发帧。分段计时保留跨周期的毫秒余数，实际跳变受刷新节拍和通信负载影响。四路共用一个 180 字节 GRB 缓冲区，轮流输出。UART4 收到数据时可中断当前帧，处理完再重发，繁忙时跳过过期帧。主控只下发参数，无需持续发送灯带数据。
 
 CH2 开关断开时 `levels` 为 2，接地时为 0。STC 独立复位后恢复四路舵机且关闭 PWM。ESP32 在启动时下发保存在 NVS 的模式及开机灯光，读取或控制扩展接口时发现模式不一致会重新下发模式。USB CDC 的临时配置不会写入 ESP32。
 
@@ -278,6 +334,6 @@ CH2 开关断开时 `levels` 为 2，接地时为 0。STC 独立复位后恢复�
 
 ### 验证
 
-在本目录执行 `python3 -m unittest discover -s tests -v`。测试覆盖四路 256 种模式组合、越界参数、行驶超时、停转和复位。先编译 HEX 可同时验证 Windows 两种 HID 报告长度的完整模拟写入。测试还会逐颗核对所有 1～60 颗长度的 96 帧彩虹、呼吸曲线、四路轮询、串口中断重发和灯效运行中的行驶超时。使用本地 SDCC 时会检查四路输出的汇编序列，已有原生 HEX 时还会校验链接后的循环跳转。WS2812 采用 GRB 高位在前，24 MHz、WTST=0 下按每位 30 个时钟设计，0/1 高电平目标分别为 8/16 个时钟，帧间低电平超过 280 µs。参考 [STC32G 技术手册附录 A](https://stcmicro.com/datasheet/stc32g-cn.pdf) 和 [WS2812B-V5 时序](https://www.world-semi.com/web/userfiles/productfile/WS2812B_V5WDatasheet_V6.1_EN.pdf#page=3)。
+在本目录执行 `python3 -m unittest discover -s tests -v`。测试覆盖四路 256 种模式组合、越界参数、行驶超时、停转和复位。先编译 HEX 可同时验证 Windows 两种 HID 报告长度的完整模拟写入。测试还会逐颗核对所有 1～60 颗长度的 96 帧彩虹、呼吸曲线、不等长亮灭、计时回绕、最大回复、四路轮询、串口中断重发和灯效运行中的行驶超时。使用本地 SDCC 时会检查四路输出的汇编序列，已有原生 HEX 时还会校验链接后的循环跳转。WS2812 采用 GRB 高位在前，24 MHz、WTST=0 下按每位 30 个时钟设计，0/1 高电平目标分别为 8/16 个时钟，帧间低电平超过 280 µs。参考 [STC32G 技术手册附录 A](https://stcmicro.com/datasheet/stc32g-cn.pdf) 和 [WS2812B-V5 时序](https://www.world-semi.com/web/userfiles/productfile/WS2812B_V5WDatasheet_V6.1_EN.pdf#page=3)。
 
-实板验收时，用逻辑分析仪测量首颗 DIN 及另一通道的 50 Hz PWM。分别测试纯红、绿、蓝，60 颗流动彩虹、单色呼吸、缩短长度、关灯及开关两种电平。更换编译器或改用 Keil 时重新核对波形。
+实板验收时，用逻辑分析仪测量首颗 DIN 及另一通道的 50 Hz PWM。分别测试纯红、绿、蓝，60 颗流动彩虹、650/1350 ms 呼吸、200/800 ms 闪烁、缩短长度、关灯及开关两种电平。更换编译器或改用 Keil 时重新核对波形。

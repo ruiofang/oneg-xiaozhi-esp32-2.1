@@ -117,7 +117,7 @@ class WindowsUpgradeTest(unittest.TestCase):
             handle.close = lambda: None
             hid = SimpleNamespace(enumerate=lambda *_: [{"path": b"path"}], device=lambda: handle)
             with patch.dict(sys.modules, {"hid": hid}), patch("stc_upgrade.targets", return_value=[target]), \
-                    patch("windows_usb.cdc_ports", return_value={"COM7": "other", "COM8": "port"}), \
+                    patch("stc.cdc_ports", return_value={"COM7": "other", "COM8": "port"}), \
                     patch("stc_upgrade.query_application", return_value=build) as identify, \
                     patch("time.sleep"):
                 result = upgrade.run_operation(target, code, threading.Event(), Mock())

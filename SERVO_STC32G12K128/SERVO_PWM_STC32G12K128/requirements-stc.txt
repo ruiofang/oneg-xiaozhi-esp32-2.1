@@ -1,0 +1,4 @@
+# Only needed when running stc.py with a Python virtual environment.
+# Ubuntu's /usr/bin/python3 can instead use python3-hid and python3-serial.
+hidapi>=0.14,<0.17
+pyserial==3.5

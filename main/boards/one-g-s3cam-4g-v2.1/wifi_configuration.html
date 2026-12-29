@@ -83,7 +83,7 @@
             grid-template-columns: repeat(auto-fit, minmax(min(100%, 125px), 1fr));
             gap: 10px;
         }
-        .doll-fields[hidden], .doll-fields label[hidden], .port-tools[hidden] {
+        .doll-fields[hidden], .doll-fields label[hidden], .port-tools[hidden], .doll-channel small[hidden] {
             display: none;
         }
         .doll-channel input[type="color"] {
@@ -100,9 +100,9 @@
             background: linear-gradient(90deg,#ff3232,#ffce00,#2ecc55,#05cede,#365dff,#dc29f0,#ff3232,#ffce00,#2ecc55,#05cede,#365dff,#dc29f0,#ff3232) 100%/200% 100%;
             animation: spectrum 3.84s linear infinite;
         }
-        .light-sample[data-effect="2"] { animation: breathe 3.84s ease-in-out infinite; }
+        .light-period { grid-column: 1 / -1; color: #145976; font-size: .92em; }
+        .light-period[hidden] { display: none; }
         @keyframes spectrum { to { background-position: 0 } }
-        @keyframes breathe { 50% { opacity: .08 } }
         @media (prefers-reduced-motion: reduce) { .light-sample[data-effect] { animation: none; } }
         .doll-channel select {
             width: 100%;
@@ -789,7 +789,7 @@
                     <label for="remote-pin">六位控制码</label>
                     <input id="remote-pin" type="password" autocomplete="new-password" inputmode="numeric"
                            pattern="[1-9][0-9]{5}" maxlength="6" placeholder="请输入六位数字，首位不能是 0">
-                    <small>两种方式只运行一种。未设置控制码时不开放遥控。保存并重启后生效。配网热点始终独立可用。请勿复用其他密码。</small>
+                    <small>网页和蓝牙二选一，默认控制码 123456。留空保留当前码，修改请输入六位数字（首位非 0），保存并重启生效。共用网络请先改码。配网热点独立可用。</small>
                 </details>
             </fieldset>
             <p id="doll-status" role="status" aria-live="polite"></p>
@@ -2291,7 +2291,8 @@
 
         function renderFirmwareStatus(data) {
             firmwareState = data;
-            firmwareVersion.textContent = '当前运行版本 ' + (data.running?.version || '未知');
+            const appId = image => image?.elf_sha256 ? ' · 应用标识 ' + image.elf_sha256.slice(0, 8) : '';
+            firmwareVersion.textContent = '当前运行版本 ' + (data.running?.version || '未知') + appId(data.running);
             firmwareReboot.hidden = data.phase !== 'ready';
             const failures = {
                 upload_expired: '上传长时间未继续，请重新上传。',
@@ -2299,7 +2300,7 @@
             };
             const messages = {
                 uploading: data.received === data.total ? '正在等待设备校验…' : '正在接收和写入固件…',
-                ready: data.target ? '固件已校验，重启后应用版本 ' + data.target.version + '。' :
+                ready: data.target ? '固件已校验，重启后应用版本 ' + data.target.version + appId(data.target) + '。' :
                     '固件已校验，等待重启。',
                 failed: failures[data.error] || '上传中断或固件校验失败，设备将继续使用原固件。'
             };
@@ -2552,11 +2553,6 @@
         const remoteLan = document.getElementById('remote-lan');
         const remoteBle = document.getElementById('remote-ble');
         const remotePin = document.getElementById('remote-pin');
-        let pinSet = false;
-        function requirePin() {
-            remotePin.required = !pinSet && remoteBle.checked;
-        }
-        remoteLan.onchange = remoteBle.onchange = requirePin;
         const carSpeed = document.getElementById('car-speed');
         const carRoute = document.getElementById('car-route');
         const driveTabButton = document.getElementById('drive-tab-button');
@@ -2593,7 +2589,10 @@
             if (!driveHold && !stoppingDrive) {
                 driveStatus.textContent = ready ? '等待操作 · 按住方向键行驶' : '车轮设置已更改。请返回配置，保存并重启后再驾驶。';
             }
-            for (const panel of panels) panel.refreshSpin();
+            for (const panel of panels) {
+                panel.refreshSpin();
+                panel.refreshTargets(channels);
+            }
             return !carMode.checked || valid;
         }
 
@@ -2671,11 +2670,12 @@
                         if (driveHold !== hold) return;
                         try {
                             const data = command();
+                            const started = performance.now();
                             const reply = await driveRequest({...data, token});
                             if (driveHold !== hold) return;
                             if (!reply.drive_mask) throw new Error('No active drive');
                             status.textContent = '已下发 ' + button.textContent + ' · ' + data.speed + '% · 松开停车';
-                            hold.timer = setTimeout(repeat, 120);
+                            hold.timer = setTimeout(repeat, Math.max(0, 140 - (performance.now() - started)));
                         } catch (e) {
                             if (driveHold === hold) stopDrive(false, true);
                         }
@@ -2752,12 +2752,15 @@
             });
             const warning = state.build === '20261228-car1' ? ' 此版本可能写入无效，请升级至 car3 或更新版。'
                 : mismatch ? ' 实际模式与主控已保存设置不一致。' : ' 与主控已保存设置一致。';
-            const fx = state.max_effect >= 2 ? ' 支持流动彩虹和呼吸灯。' :
+            const fx = state.max_effect >= 3 ? ' 支持流动彩虹，可自定义呼吸和闪烁时间。' :
+                state.max_effect >= 2 ? ' 支持流动彩虹和呼吸灯。自定义时间和闪烁需升级到 rgb1。' :
                 (state.build === '20261228-car1' ? '' : ' 动态灯效需要 car3 或更新版。');
-            return 'STC ' + state.build + ' · ' + ports.join('、') + '。' + warning + fx;
+            const io = state.io_events ? ' 支持输入主动上报。' :
+                (state.input_mask ? ' 输入联动需 STC io1 或更新版。' : '');
+            return 'STC ' + state.build + ' · ' + ports.join('、') + '。' + warning + fx + io;
         });
 
-        const lightEffects = ['单色常亮', '流动彩虹', '呼吸灯'];
+        const lightEffects = ['单色常亮', '流动彩虹', '呼吸灯', '闪烁灯'];
         function renderDollChannel(channel) {
             const panel = document.createElement('details');
             panel.className = 'doll-channel';
@@ -2822,7 +2825,7 @@
             lights.className = 'doll-fields';
             const effect = document.createElement('select');
             lightEffects.forEach((label, i) => effect.add(new Option(label, i)));
-            effect.value = channel.effect ?? 0;
+            effect.value = channel.effect ?? (channel.mode === 1 && channel.brightness !== undefined ? 0 : 1);
             addDollField(lights, 'effect', '灯光模式', effect);
             const color = document.createElement('input');
             color.type = 'color';
@@ -2830,19 +2833,63 @@
             const colorLabel = addDollField(lights, 'color', '灯光颜色', color);
             for (const [key, label, min, max] of [['led_count', '灯珠数', 1, 60], ['brightness', '最高亮度 (%)', 0, 100]]) {
                 const input = document.createElement('input');
-                Object.assign(input, {type: 'number', required: true, min, max, value: channel[key]});
+                Object.assign(input, {type: 'number', required: true, min, max, value: channel[key] ?? (key === 'brightness' ? 30 : 60)});
                 addDollField(lights, key, label, input);
             }
+            // Keep the two pairs independent. Editing an incomplete number and
+            // switching effects must not save a null or block the Wi-Fi form.
+            const times = {};
+            const stages = [
+                ['rise_ms', '渐亮', 2, channel.effect === 2 ? 1920 : 1000],
+                ['fall_ms', '渐暗', 2, channel.effect === 2 ? 1920 : 1000],
+                ['on_ms', '亮灯', 3, 500], ['off_ms', '灭灯', 3, 500]
+            ].map(([key, title, fx, fallback]) => {
+                const input = document.createElement('input');
+                times[key] = channel[key] ?? fallback;
+                Object.assign(input, {type:'number', inputMode:'numeric', min:100, max:30000, step:1,
+                    required:true, value:times[key]});
+                const label = addDollField(lights, key, title + ' (ms)', input);
+                input.oninput = previewLight;
+                return {key, fx, input, label};
+            });
+            const period = document.createElement('output');
+            period.className = 'light-period';
+            lights.append(period);
             const sample = document.createElement('div');
             sample.className = 'light-sample';
             sample.title = '灯效示意，实际效果以灯带为准';
             lights.append(sample);
-            effect.onchange = color.oninput = () => {
+            let animation;
+            function previewLight() {
+                animation?.cancel();
                 colorLabel.hidden = effect.value === '1';
                 sample.dataset.effect = effect.value;
                 sample.style.setProperty('--lamp', color.value);
-            };
-            effect.onchange();
+                const active = stages.filter(({input, label, fx}) => {
+                    label.hidden = input.disabled = fx !== Number(effect.value);
+                    input.setCustomValidity('');
+                    if (input.disabled) input.value = times[input.name];
+                    return !input.disabled;
+                });
+                period.hidden = !active.length;
+                if (!active.length) return;
+                const [a, b] = active.map(s => s.input.valueAsNumber);
+                if (!active.every(s => s.input.validity.valid) || a + b < 500) {
+                    period.textContent = '每段 100～30000 ms，两段合计至少 500 ms';
+                    if (a + b < 500) active[0].input.setCustomValidity(period.textContent);
+                    return;
+                }
+                for (const s of active) times[s.key] = s.input.valueAsNumber;
+                period.textContent = '每轮 ' + (a+b) + ' ms · ' + Number((1000/(a+b)).toFixed(3)) + ' Hz';
+                if (!sample.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+                const blink = effect.value === '3';
+                const easing = blink ? 'steps(1, end)' : 'ease-in-out';
+                animation = sample.animate([{opacity:blink?1:0, easing},
+                    {opacity:blink?0:1, easing, offset:a/(a+b)}, {opacity:blink?1:0}],
+                    {duration:a+b, iterations:Infinity});
+            }
+            effect.onchange = color.oninput = previewLight;
+            previewLight();
             const rotation = document.createElement('fieldset');
             rotation.className = 'doll-fields';
             const wheel = document.createElement('select');
@@ -2862,6 +2909,42 @@
                 Object.assign(input, {type: 'number', required: true, min, max, value: channel[key] ?? fallback});
                 addDollField(rotation, key, label, input);
             }
+            const inputs = document.createElement('fieldset');
+            inputs.className = 'doll-fields';
+            function choice(key, label, names) {
+                const select = document.createElement('select');
+                names.forEach((text, i) => select.add(new Option(text, i)));
+                select.value = channel[key] ?? 0;
+                addDollField(inputs, key, label, select);
+                return select;
+            }
+            const kind = choice('io_type', '输入类型', ['按键 / 触摸', '持续电平 / 光敏']);
+            const polarity = choice('active_level', '有效电平', ['低电平 (0)', '高电平 (1)']);
+            const action = choice('io_action', '触发动作',
+                ['仅上报', '舵机联动', '表情 · 开心', '表情 · 爱心', '表情 · 惊讶', '唤醒小智']);
+            const target = choice('io_target', '联动舵机', ['请选择', 'CH1', 'CH2', 'CH3', 'CH4']);
+            panel.refreshTargets = channels => {
+                for (const c of channels) target.options[c.channel].disabled = c.mode !== 0;
+                if (target.selectedOptions[0]?.disabled) target.value = 0;
+            };
+            for (const [key, title, value] of [['active_deg', '触发角度 (°)', 30], ['rest_deg', '恢复角度 (°)', 0]]) {
+                const control = document.createElement('input');
+                Object.assign(control, {type: 'number', min: -90, max: 90, required: true, value: channel[key] ?? value});
+                addDollField(inputs, key, title, control);
+            }
+            const inputHint = document.createElement('small');
+            function inputMode() {
+                const servo = action.value === '1';
+                for (const field of [target, inputs.elements.active_deg, inputs.elements.rest_deg]) {
+                    field.closest('label').hidden = field.disabled = !servo;
+                }
+                inputHint.hidden = mode.value !== '2';
+                inputHint.textContent = servo ? (kind.value === '1' ?
+                    '启动时按电平定位。有效时转到触发角度，失效时转到恢复角度。' :
+                    '一次触摸动作一次，按舵机停留时间自动恢复。松开后才可再次触发。') :
+                    '每次进入有效电平计一次，长按不重复。表情和唤醒只在待机时触发。';
+            }
+            kind.onchange = action.onchange = inputMode;
             const spinTools = document.createElement('div');
             spinTools.className = 'port-tools spin-tools';
             const hint = document.createElement('small');
@@ -2870,7 +2953,7 @@
             const result = document.createElement('small');
             result.className = 'port-result';
             result.setAttribute('role', 'status');
-            panel.append(lights, rotation, hint, tools, spinTools, result);
+            panel.append(lights, rotation, inputs, inputHint, hint, tools, spinTools, result);
             for (const [label, speed] of [['反转', -15], ['测停转', 0], ['正转', 15]]) {
                 const button = document.createElement('button');
                 button.textContent = label;
@@ -2880,7 +2963,7 @@
 
             function lightValues() {
                 const [r, g, b] = color.value.slice(1).match(/../g).map(hex => parseInt(hex, 16));
-                return {r, g, b, effect: Number(effect.value), brightness: lights.elements.brightness.valueAsNumber,
+                return {r, g, b, ...times, effect: Number(effect.value), brightness: lights.elements.brightness.valueAsNumber,
                         led_count: lights.elements.led_count.valueAsNumber};
             }
             panel.readChannel = () => {
@@ -2892,6 +2975,12 @@
                         span_us: rotation.elements.span_us.valueAsNumber});
                 }
                 if (selected === 1) Object.assign(entry, lightValues());
+                if (selected === 2) Object.assign(entry, {
+                    io_type: Number(kind.value), active_level: Number(polarity.value),
+                    io_action: Number(action.value), io_target: Number(target.value),
+                    active_deg: inputs.elements.active_deg.valueAsNumber,
+                    rest_deg: inputs.elements.rest_deg.valueAsNumber
+                });
                 if (selected === 0) {
                     entry.role = Number(role.value);
                     entry.reversed = reversed.checked;
@@ -2932,14 +3021,18 @@
                     for (const input of lights.elements) if (!input.reportValidity()) return;
                     Object.assign(data, lightValues());
                 } else if (action === 'off') {
-                    Object.assign(data, lightValues(), {led_count: channel.led_count, brightness: 0, effect: 0});
+                    Object.assign(data, {r:0, g:0, b:0, led_count: channel.led_count, brightness: 0, effect: 0});
                 }
                 await queryPort(data, result, state => {
-                    if (channel.mode === 2) return state.level === 0 ? '低电平 (0) · 开关闭合' : '高电平 (1) · 开关断开';
+                    if (channel.mode === 2) return (state.level ? '高电平 (1)' : '低电平 (0)') +
+                        (state.level === (channel.active_level ?? 0) ? ' · 有效' : ' · 未触发') +
+                        (state.io_events ? ' · 本次启动触发 ' + state.triggers + ' 次' : ' · 尚未收到主动上报，请检测扩展板版本');
                     const fx = state.effect ?? 0;
-                    if (data.effect !== undefined && data.effect !== fx) return '灯效未确认，请检测扩展板并升级到 car3 或更新版。';
+                    if (data.effect !== undefined && data.effect !== fx) return '灯效未确认，请检测扩展板并升级到 rgb1 或更新版。';
                     const rgb = fx === 1 ? '' : `RGB (${state.r}, ${state.g}, ${state.b})，`;
-                    return `扩展板设定：${state.count} 颗，${lightEffects[fx]}，${rgb}亮度 ${state.brightness}%`;
+                    const timing = fx < 2 ? '' : '，' + (fx === 2 ? '渐亮 ' : '亮灯 ') +
+                        state.on_ms + ' ms，' + (fx === 2 ? '渐暗 ' : '灭灯 ') + state.off_ms + ' ms';
+                    return `扩展板设定：${state.count} 颗，${lightEffects[fx]}，${rgb}亮度 ${state.brightness}%${timing}`;
                 });
             }
 
@@ -2948,13 +3041,15 @@
                 fields.disabled = fields.hidden = selected !== 0;
                 lights.disabled = lights.hidden = selected !== 1;
                 rotation.disabled = rotation.hidden = selected !== 3;
+                inputs.disabled = inputs.hidden = selected !== 2;
+                inputMode();
                 tools.hidden = ![1, 2].includes(selected) || selected !== channel.mode;
                 tools.replaceChildren();
                 result.textContent = selected !== channel.mode ? '保存并重启后，重新进入本页即可测试。' : '';
                 hint.textContent = [
                     '每次偏转后回中算一次，连续动作在两个位置按设定时间停留。',
-                    '色条仅示意。1～60 颗，亮度 0 关灯。流动彩虹和呼吸灯需 STC car3 或更新版。试灯仅临时生效，保存并重启设置开机灯光。DIN 接信号脚，独立 5 V 供电并共地，不接板上 +5 V。',
-                    '开关接信号脚和 GND。板上已上拉到 5 V，闭合为低电平。',
+                    '默认流动彩虹、亮度 30%，亮度 0 关灯。呼吸和闪烁各段可填 100～30000 ms，合计至少 500 ms，需 STC rgb1。试灯仅临时生效，保存并重启设置开机灯光。DIN 接信号脚，独立 5 V 供电并共地，不接板上 +5 V。',
+                    '需 STC io1 或更新版。按键接信号脚和 GND。触摸或光敏模块使用兼容 5 V 上拉的开漏或开集数字输出并共地。推挽输出需转换。配网期间只读电平，不执行联动。',
                     '360° 舵机控制转速和方向。停转点 1300～1700 µs，若静止时仍转动，微调停转点。满速偏移 50～500 µs，可用来匹配左右轮速度。'
                 ][selected];
                 const actions = selected === 1 ? [['apply', '试灯'], ['off', '关灯'], ['read', '读取灯光']] : [['read', '读取电平']];
@@ -3073,10 +3168,10 @@
                 remoteBle.checked = !remoteBle.disabled && config.remote_mode === 'ble';
                 remoteLan.checked = !remoteBle.checked;
                 if (remoteBle.disabled) document.getElementById('remote-ble-tip').textContent = '此固件未编译 BLE 支持。';
-                pinSet = !!config.pin_set;
-                if (pinSet) remotePin.placeholder = '已设置，留空保留原控制码';
+                remotePin.required = !config.pin_set && !config.default_pin;
+                remotePin.placeholder = config.default_pin ? '当前为默认码 123456，留空不变' :
+                    config.pin_set ? '已自定义，留空保留原控制码' : '配置读取异常，请重新设置控制码';
                 remotePin.value = '';
-                requirePin();
                 driveSpeed.value = carSpeed.value = config.car_speed ?? 25;
                 driveSpeed.oninput();
                 showCarSpeed();
@@ -3114,6 +3209,23 @@
                     return;
                 }
                 config.channels.push(channel);
+            }
+            const linked = new Set();
+            for (const c of config.channels) {
+                if (c.mode !== 2 || c.io_action !== 1) continue;
+                const servo = config.channels[c.io_target - 1];
+                const invalid = !servo || servo.mode !== 0 || linked.has(c.io_target);
+                if (invalid || [c.active_deg, c.rest_deg].some(d => d < servo.min_deg || d > servo.max_deg)) {
+                    const panel = panels[c.channel - 1];
+                    panel.open = true;
+                    const error = invalid ? '请选择未被其他输入占用的普通定位舵机。' :
+                        '两个角度都应在目标舵机限位内（' + servo.min_deg + '° ～ ' + servo.max_deg + '°）。';
+                    panel.querySelector('.port-result').textContent = error;
+                    dollStatus.textContent = 'CH' + c.channel + ' ' + error;
+                    panel.scrollIntoView({block: 'center'});
+                    return;
+                }
+                linked.add(c.io_target);
             }
             dollSettings.disabled = true;
             dollSave.disabled = true;

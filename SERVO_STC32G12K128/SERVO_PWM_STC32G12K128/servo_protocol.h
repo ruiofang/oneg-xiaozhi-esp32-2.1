@@ -10,14 +10,18 @@
 #define SERVO_PERIOD_US        20000u
 
 #define SERVO_REQUEST_MAX      192u
-#define SERVO_RESPONSE_MAX     112u
-#define SERVO_BUILD_ID         "20261228-car3"
+#define SERVO_RESPONSE_MAX     128u
+#define SERVO_BUILD_ID         "20261229-rgb1"
 
 #define RGB_MAX_COUNT          60u
 #define RGB_SOLID              0u
 #define RGB_RAINBOW            1u
 #define RGB_BREATHE            2u
-#define RGB_DEFAULTS           {0, 0, 0, 20, RGB_MAX_COUNT, RGB_SOLID}
+#define RGB_BLINK              3u
+#define RGB_MIN_STAGE_MS       100u
+#define RGB_MAX_STAGE_MS       30000u
+#define RGB_MIN_CYCLE_MS       500u
+#define RGB_DEFAULTS           {255, 128, 0, 30, RGB_MAX_COUNT, RGB_RAINBOW, 0, 0}
 
 /* 50 Hz one-shot drive. The final six periods send calibrated neutral. */
 #define DRIVE_SETTLE_TICKS     6u
@@ -30,6 +34,9 @@ typedef struct {
     unsigned char brightness;  /* percent */
     unsigned char count;
     unsigned char effect;
+    /* Ramp up/down for breathe, lit/dark for blink. Zero keeps the original
+     * 96-frame breathing curve for clients which do not send timings. */
+    unsigned short on_ms, off_ms;
 } RgbSettings;
 
 typedef struct {
@@ -55,6 +62,14 @@ typedef struct {
     unsigned char kind;
     unsigned char index;  /* zero-based RGB channel */
 } ServoUpdate;
+
+typedef struct {
+    unsigned char mask, previous, stable, ready;
+} ServoInputs;
+
+/* Called once per observed 20 ms frame. A zero length means no event. */
+unsigned char servo_sample_inputs(ServoInputs *state, unsigned char mask,
+                                  unsigned char levels, char *out);
 
 /* Parses one line without LF. Returns the reply length including LF. */
 unsigned char servo_process_request(ServoSettings *settings,

@@ -89,6 +89,9 @@ class StcToolTest(unittest.TestCase):
                 self.assertEqual(stc.query_application("/dev/ttyACM0"), "")
             device.read_until.return_value = json.dumps(payload).encode() + b"\n"
             self.assertEqual(stc.query_application("/dev/ttyACM0"), payload["build"])
+            device.read_until.side_effect = [b'{"event":"io","input_mask":1,"levels":1,"changed":1}\n',
+                                             json.dumps(payload).encode() + b"\n"]
+            self.assertEqual(stc.query_application("/dev/ttyACM0"), payload["build"])
             for call in device.write.call_args_list:
                 self.assertEqual(json.loads(call.args[0]), {"id": 1, "cmd": "info"})
 

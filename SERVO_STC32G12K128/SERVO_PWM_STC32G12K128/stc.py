@@ -167,7 +167,7 @@ def usb_writer_address(path):
 
 def install_usb_writer_access():
     command = ["/bin/sh", "-c", INSTALL_WRITER_ACCESS]
-    if sys.stdin.isatty() and shutil.which("sudo"):
+    if sys.stdin and sys.stdin.isatty() and shutil.which("sudo"):
         command.insert(0, "sudo")
     elif shutil.which("pkexec"):
         command.insert(0, "pkexec")
@@ -197,12 +197,40 @@ def irc_options(info):
     return b"\x04\x00\x00" + CONTROL_KEY + options
 
 
+def hid_module():
+    try:
+        import hid
+    except ImportError as exc:
+        raise ValueError(
+            "USB ISP 缺少 HID 支持。请使用 ONE-G-STC-Upgrade，或在当前 Python 环境运行 "
+            "python3 -m pip install hidapi pyserial。Ubuntu 系统 Python 可用 "
+            "sudo apt install python3-hid python3-serial 后改用 /usr/bin/python3。"
+        ) from exc
+    if not callable(getattr(hid, "enumerate", None)) or not callable(getattr(hid, "device", None)):
+        raise ValueError("当前 hid 模块不兼容，请使用 ONE-G-STC-Upgrade 或安装 pip 包 hidapi")
+    return hid
+
+
+def serial_module():
+    try:
+        import serial
+    except ImportError as exc:
+        raise ValueError("缺少 PySerial。请使用 ONE-G-STC-Upgrade 或运行 python3 -m pip install pyserial") from exc
+    if not callable(getattr(serial, "Serial", None)):
+        raise ValueError("当前 serial 模块不兼容，请使用 ONE-G-STC-Upgrade 或安装 pip 包 pyserial")
+    return serial
+
+
+def writer_location(path):
+    if os.name == "nt":
+        from windows_usb import usb_location
+        return usb_location(path, USB_ID)
+    return hid_usb_device(path)
+
+
 class UsbIsp:
     def __init__(self, path=None, *, port=None, wait_timeout=0, previous_writer=None):
-        try:
-            import hid
-        except ImportError as exc:
-            raise ValueError("USB ISP 需要 Python hidapi（Ubuntu 包 python3-hid）") from exc
+        hid = hid_module()
         devices = (cdc_writer_devices(port, hid) if port else
                    wait_for_usb_writers(hid, path, wait_timeout, previous_writer=previous_writer))
         paths = {os.fsdecode(device["path"]): device["path"] for device in devices}
@@ -369,22 +397,28 @@ def cdc_ports():
     return result
 
 
+class VersionUnsupported(ValueError):
+    """A matching CDC response explicitly rejected the read-only version command."""
+
+
 def query_application(port):
-    try:
-        import serial
-    except ImportError as exc:
-        raise ValueError("确认应用需要 PySerial（Ubuntu 包 python3-serial）") from exc
+    serial = serial_module()
     request_id = time.monotonic_ns() % 65536
     with serial.Serial(port, 115200, timeout=0.35, write_timeout=1, exclusive=True) as device:
         device.reset_input_buffer()
         device.write((json.dumps({"id": request_id, "cmd": "info"}) + "\n").encode("ascii"))
-        line = device.read_until(b"\n", 128)
-    try:
-        reply = json.loads(line)
-    except (ValueError, UnicodeError):
+        for _ in range(8):
+            try:
+                reply = json.loads(device.read_until(b"\n", 128))
+            except (ValueError, UnicodeError):
+                return ""
+            if not isinstance(reply, dict) or "id" in reply or reply.get("event") != "io":
+                break
+    if not isinstance(reply, dict) or type(reply.get("id")) is not int or reply["id"] != request_id:
         return ""
-    if (isinstance(reply, dict) and type(reply.get("id")) is int and reply["id"] == request_id
-            and reply.get("ok") is True and reply.get("app") == APP and isinstance(reply.get("build"), str)
+    if reply.get("ok") is False and reply.get("error") == "unknown_command":
+        raise VersionUnsupported(f"{port} 已应答，但当前程序不支持 info（unknown_command），无法读取运行版本。")
+    if (reply.get("ok") is True and reply.get("app") == APP and isinstance(reply.get("build"), str)
             and re.fullmatch(r"[a-zA-Z0-9._-]{1,32}", reply["build"])):
         return reply["build"]
     return ""
@@ -402,6 +436,8 @@ def check_restart(location, expected, timeout=12, *, ports=None, identify=None):
             if len(matches) != 1:
                 continue
             build = (identify or query_application)(matches[0])
+        except VersionUnsupported as exc:
+            return False, str(exc)
         except OSError:
             continue
         if build:
@@ -410,14 +446,11 @@ def check_restart(location, expected, timeout=12, *, ports=None, identify=None):
             if build != expected:
                 return False, f"运行版本为 {build}，与预期 {expected} 不符"
             return True, f"{matches[0]} 已重启并确认应用版本 {build}"
-    return False, "应用未确认。请松开 SW1，检查 USB 连接并重新读取版本"
+    return False, "应用未确认。请检查 USB 连接并重新读取版本。若使用过 SW1，请确认按键已松开"
 
 
 def cdc_isp(port):
-    try:
-        import serial
-    except ImportError as exc:
-        raise ValueError("CDC 复位需要 PySerial（Ubuntu 包 python3-serial）") from exc
+    serial = serial_module()
     with serial.Serial(port, 115200, write_timeout=1, exclusive=True) as device:
         if device.write(b"@STCISP#") != 8:
             raise ValueError("CDC 复位命令发送不完整")
@@ -462,30 +495,35 @@ def nonnegative_seconds(value):
     return seconds
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(*, bundled_image=None):
+    image = bundled_image or DEFAULT_HEX
+    parser = argparse.ArgumentParser(description=(
+        "ONE-G STC32G12K128 升级器。不带参数打开窗口，--check 离线自检，--list 列出设备。"
+        "烧录命令默认使用内置固件，仅在明确指定 flash 或 flash-cdc 时写入。"
+        if bundled_image else __doc__))
     commands = parser.add_subparsers(dest="command", required=True)
-    compiler = commands.add_parser("build", help="用 SDCC MCS-251 编译舵机板")
-    compiler.add_argument("--sdcc", default=os.environ.get(
-        "SDCC", os.fspath(LOCAL_SDCC) if LOCAL_SDCC.is_file() else "sdcc",
-    ))
-    compiler.add_argument("-o", "--output", type=Path, default=DEFAULT_HEX)
+    if not bundled_image:
+        compiler = commands.add_parser("build", help="用 SDCC MCS-251 编译舵机板")
+        compiler.add_argument("--sdcc", default=os.environ.get(
+            "SDCC", os.fspath(LOCAL_SDCC) if LOCAL_SDCC.is_file() else "sdcc",
+        ))
+        compiler.add_argument("-o", "--output", type=Path, default=DEFAULT_HEX)
+        boot = commands.add_parser("boot", help="从正在运行的 CDC 切换到 USB Writer")
+        boot.add_argument("port", help="例如 /dev/ttyACM0")
     status = commands.add_parser("status", help="通过 STC CDC 只读查询运行版本，不会进入 ISP")
     status.add_argument("--port", help="默认自动选择唯一的 STC 虚拟串口")
-    probe = commands.add_parser("probe", help="读取 USB Writer 芯片型号及 IRC")
+    probe = commands.add_parser("probe", help="读取 USB Writer 芯片型号及 IRC，指定 --port 会进入 ISP")
     add_usb_target_options(probe)
     flash = commands.add_parser("flash", help="通过 USB Writer 擦除程序区、写入 HEX")
-    flash.add_argument("image", type=Path, nargs="?", default=DEFAULT_HEX)
+    flash.add_argument("image", type=Path, nargs="?", default=image)
     flash.add_argument("--loop", action="store_true", help="烧完一块后等待下一块，按 Ctrl+C 结束")
     flash.add_argument("--wait-timeout", type=nonnegative_seconds,
                        help="等待 USB Writer 的秒数（单次默认 60，循环默认持续等待，0 表示立即检查）")
     add_usb_target_options(flash)
     flash_cdc = commands.add_parser("flash-cdc", help="通过 CDC 进入 USB ISP 并写入 HEX")
-    flash_cdc.add_argument("image", type=Path, nargs="?", default=DEFAULT_HEX)
+    flash_cdc.add_argument("image", type=Path, nargs="?", default=image)
     flash_cdc.add_argument("--port", default="/dev/ttyACM0", help="CDC 虚拟串口（默认 /dev/ttyACM0）")
     flash_cdc.set_defaults(path=None, wait_timeout=0, loop=False)
-    boot = commands.add_parser("boot", help="从正在运行的 CDC 切换到 USB Writer")
-    boot.add_argument("port", help="例如 /dev/ttyACM0")
     args = parser.parse_args()
 
     try:
@@ -516,12 +554,10 @@ def main():
             else:
                 timeout = WRITER_WAIT_SECONDS if args.wait_timeout is None else args.wait_timeout
                 expected = identify_code(code)
+                if expected:
+                    serial_module()  # Fail before erasing if the restart check cannot run.
                 with UsbIsp(args.path, port=args.port, wait_timeout=timeout) as isp:
-                    if os.name == "nt":
-                        from windows_usb import usb_location
-                        location = usb_location(isp.path, USB_ID)
-                    else:
-                        location = hid_usb_device(isp.path)
+                    location = writer_location(isp.path)
                     isp.flash(code)
                 if expected:
                     confirmed, message = check_restart(location, expected)
@@ -534,7 +570,7 @@ def main():
         print("已取消下载操作。", file=sys.stderr)
         sys.exit(130)
     except (OSError, UnicodeError, ValueError, subprocess.CalledProcessError) as exc:
-        sys.exit(f"stc.py: {exc}")
+        sys.exit(f"{parser.prog}: {exc}")
 
 
 if __name__ == "__main__":

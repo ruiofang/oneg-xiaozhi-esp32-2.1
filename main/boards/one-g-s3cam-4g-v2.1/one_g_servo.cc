@@ -6,6 +6,9 @@
 #include "one_g_servo_config.h"
 
 #include "application.h"
+#include "board.h"
+#include "display.h"
+#include <atomic>
 #include "config.h"
 #include "mcp_server.h"
 
@@ -14,6 +17,7 @@
 #include <cstdlib>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -81,11 +85,59 @@ int PulseToAngle(const ServoChannel& channel, int pulse) {
     return magnitude * (offset < 0 ? -1 : 1) * channel.direction;
 }
 
+// Both the command path and the idle receiver feed one line decoder.
+// Keep partial lines across reads and never flush away a switch edge.
+std::mutex uart_mutex;
+InputEvents input_events;
+std::atomic<bool> input_pending{false};
+std::atomic<bool> input_queued{false};
+std::atomic<bool> actions_enabled{false};
+std::atomic<bool> sync_when_ready{false};
+
+Json ReceiveByte(char byte) {
+    static std::array<char, 129> line{}; // timed RGB echo can be 127 bytes including LF
+    static size_t length = 0;
+    static bool discard = false;
+    if (byte != '\n') {
+        if (!byte || length == line.size() - 1) discard = true;
+        if (!discard) line[length++] = byte;
+        return {nullptr, cJSON_Delete};
+    }
+    line[length] = '\0';
+    Json frame(discard ? nullptr : cJSON_ParseWithOpts(line.data(), nullptr, true), cJSON_Delete);
+    length = 0;
+    discard = false;
+    if (!frame || !cJSON_HasObjectItem(frame.get(), "event")) return frame;
+    const char* type = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(frame.get(), "event"));
+    if (type && std::string_view(type) == "io" && !cJSON_HasObjectItem(frame.get(), "id")) {
+        auto field = [&](const char* name) {
+            auto* v = cJSON_GetObjectItemCaseSensitive(frame.get(), name);
+            return cJSON_IsNumber(v) && v->valueint == v->valuedouble && v->valueint >= 0 &&
+                   v->valueint <= kMaxMask ? v->valueint : -1;
+        };
+        const int mask = field("input_mask");
+        const int levels = field("levels");
+        const int changed = field("changed");
+        if (mask > 0 && levels >= 0 && changed >= 0 && !((levels | changed) & ~mask)) {
+            input_events.Receive(mask, levels, changed);
+            input_pending = true;
+        }
+    }
+    return {nullptr, cJSON_Delete};
+}
+
+void DrainInput() {
+    // Bound the work even in the presence of continuous serial noise.
+    char bytes[64];
+    for (int i = 0; i < 8; ++i) {
+        int count = uart_read_bytes(kUart, bytes, sizeof(bytes), 0);
+        for (int j = 0; j < count; ++j) ReceiveByte(bytes[j]);
+        if (count < int(sizeof(bytes))) break;
+    }
+}
+
 Json ReadReply(uint16_t request_id) {
     const int64_t deadline = esp_timer_get_time() + 250000;
-    std::array<char, 113> line{};
-    size_t length = 0;
-    bool discard = false;
     bool received = false;
     while (true) {
         const int64_t remaining_us = deadline - esp_timer_get_time();
@@ -103,19 +155,8 @@ Json ReadReply(uint16_t request_id) {
             continue;
         }
         received = true;
-        if (byte != '\n') {
-            if (byte == '\0' || length == line.size() - 1) {
-                discard = true;
-            }
-            if (!discard) {
-                line[length++] = byte;
-            }
-            continue;
-        }
-        line[length] = '\0';
-        Json reply(discard ? nullptr : cJSON_ParseWithOpts(line.data(), nullptr, true), cJSON_Delete);
-        length = 0;
-        discard = false;
+        auto reply = ReceiveByte(byte);
+        if (!reply) continue;
         const cJSON* id = cJSON_GetObjectItemCaseSensitive(reply.get(), "id");
         if (!cJSON_IsNumber(id) || id->valuedouble != request_id) {
             continue;
@@ -148,7 +189,7 @@ void EnsureServoUart() {
     config.source_clk = UART_SCLK_DEFAULT;
     esp_err_t err = gpio_set_pull_mode(ONE_G_UART1_RX_PIN, GPIO_PULLUP_ONLY);
     if (err == ESP_OK) {
-        err = uart_driver_install(kUart, 256, 0, 0, nullptr, 0);
+        err = uart_driver_install(kUart, 512, 0, 0, nullptr, 0);
     }
     if (err == ESP_OK) {
         err = uart_param_config(kUart, &config);
@@ -166,14 +207,13 @@ void EnsureServoUart() {
 }
 
 Json Exchange(const std::string& command, const std::string& fields = {}) {
-    static std::mutex uart_mutex;
     static uint16_t next_id = 0;
     const std::lock_guard<std::mutex> lock(uart_mutex);
     EnsureServoUart();
     const uint16_t id = ++next_id;
     const std::string line = "{\"id\":" + std::to_string(id) + ",\"cmd\":\"" + command + "\"" + fields + "}\n";
-    if (uart_flush_input(kUart) != ESP_OK ||
-        uart_write_bytes(kUart, line.data(), line.size()) != static_cast<int>(line.size())) {
+    DrainInput();
+    if (uart_write_bytes(kUart, line.data(), line.size()) != static_cast<int>(line.size())) {
         throw BoardError("主控 UART1 发送失败。");
     }
     return ReadReply(id);
@@ -266,11 +306,19 @@ Json EnsureModes(const DollConfig& config) {
 
 Json RequestRgb(int channel, const RgbConfig* light) {
     auto fields = Field("channel", channel);
+    bool timed = false;
     if (light) {
         fields += Field("r", light->r) + Field("g", light->g) + Field("b", light->b)
                 + Field("brightness", light->brightness) + Field("count", light->led_count);
         // A legacy colour write selects solid on car3 and still works on car2.
         if (light->effect) fields += Field("effect", light->effect);
+        if (light->effect >= 2) {
+            const auto t = light->Timing();
+            if (!t.Valid()) throw std::invalid_argument("灯效时间无效");
+            // Keep legacy 3.84 s breathing usable with car3/io1 boards.
+            timed = light->effect != 2 || t.on_ms != 1920 || t.off_ms != 1920;
+            if (timed) fields += Field("on_ms", t.on_ms) + Field("off_ms", t.off_ms);
+        }
     }
     auto reply = Exchange(light ? "rgb_set" : "rgb_get", fields);
     CheckField(reply, "channel", 1, kChannels, channel);
@@ -280,7 +328,19 @@ Json RequestRgb(int channel, const RgbConfig* light) {
     CheckField(reply, "brightness", 0, 100, light ? light->brightness : -1);
     CheckField(reply, "count", 1, kMaxLeds, light ? light->led_count : -1);
     if (cJSON_HasObjectItem(reply.get(), "effect") || (light && light->effect)) {
-        CheckField(reply, "effect", 0, kMaxLightEffect, light ? light->effect : -1);
+        const int effect = CheckField(reply, "effect", 0, kMaxLightEffect, light ? light->effect : -1);
+        if (effect >= 2) {
+            if (!timed && effect == 2 && !cJSON_HasObjectItem(reply.get(), "on_ms") &&
+                !cJSON_HasObjectItem(reply.get(), "off_ms")) {
+                cJSON_AddNumberToObject(reply.get(), "on_ms", 1920);
+                cJSON_AddNumberToObject(reply.get(), "off_ms", 1920);
+            }
+            const LightTiming actual{
+                CheckField(reply, "on_ms", kMinLightStageMs, kMaxLightStageMs, light ? light->Timing().on_ms : -1),
+                CheckField(reply, "off_ms", kMinLightStageMs, kMaxLightStageMs, light ? light->Timing().off_ms : -1)
+            };
+            if (!actual.Valid()) throw BoardError("STC 回复的灯效时间无效");
+        }
     }
     return reply;
 }
@@ -583,7 +643,7 @@ cJSON* MoveDoll(std::string_view target, int amplitude) {
     return reply.release();
 }
 
-cJSON* PositionServo(int index, int angle, bool enabled) {
+cJSON* PositionServo(int index, int angle, bool enabled, std::optional<int> return_angle = {}) {
     const auto config = GetDollConfig();
     const auto& channel = config.channels[index];
     if (channel.mode != PortMode::Servo) {
@@ -595,17 +655,21 @@ cJSON* PositionServo(int index, int angle, bool enabled) {
     auto values = NoUpdates();
     values[index] = AngleToPulse(channel, angle);
     const bool release = enabled && channel.release_after_motion;
-    if (release && !motion_timer) {
+    const bool pulse = return_angle.has_value();
+    if (pulse && (*return_angle < channel.min_deg || *return_angle > channel.max_deg))
+        throw std::invalid_argument("Invalid return angle");
+    if ((release || pulse) && !motion_timer) {
         throw std::runtime_error("Servo motion timer unavailable");
     }
     const int mask = ReadEnableMask();
     const int bit = 1 << index;
     values.back() = enabled ? mask | bit : mask & ~bit;
     Json reply(SendRequest(&values), cJSON_Delete);
-    if (release) {
+    if (release || pulse) {
         DollMotion planned{};
-        planned[index] = {0, channel.center_us, 0, channel.action.hold_ms * 1000LL, 0,
-                          MotionStep::Release, true};
+        planned[index] = {0, pulse ? AngleToPulse(channel, *return_angle) : channel.center_us,
+                          1, channel.action.hold_ms * 1000LL, 0,
+                          pulse ? MotionStep::Center : MotionStep::Release, channel.release_after_motion};
         StartPlannedMotion(bit, planned);
     } else {
         CancelMotion(bit);
@@ -613,6 +677,72 @@ cJSON* PositionServo(int index, int angle, bool enabled) {
     cJSON_AddNumberToObject(reply.get(), "channel", index + 1);
     cJSON_AddNumberToObject(reply.get(), "angle_deg", angle);
     return reply.release();
+}
+
+// This runs on the application's existing event loop, never under uart_mutex.
+// Captive portal, activation and firmware updates must not move the toy.
+void ProcessInputs() {
+    input_queued = false;
+    auto& app = Application::GetInstance();
+    const auto state = app.GetDeviceState();
+    const bool idle = state == kDeviceStateIdle;
+    const bool ready = actions_enabled && (idle || state == kDeviceStateListening || state == kDeviceStateSpeaking);
+    static int64_t emotion_until = 0;
+    static bool synced = false;
+    if (!idle) emotion_until = 0;
+    if (emotion_until && esp_timer_get_time() >= emotion_until) {
+        Board::GetInstance().GetDisplay()->SetEmotion("neutral");
+        emotion_until = 0;
+    }
+    InputEvents events;
+    {
+        const std::lock_guard<std::mutex> lock(uart_mutex);
+        DrainInput();
+        events = input_events;
+        input_events.ClearPending();
+        input_pending = false;
+    }
+    if (!ready) {
+        synced = false;
+        sync_when_ready = true;
+        return;
+    }
+    sync_when_ready = false;
+    if (!synced) {
+        events.changed = events.mask;
+        events.rising = events.falling = 0;
+        synced = true;
+    }
+    if (emotion_until) input_pending = true;
+    if (!events.changed) return;
+    const auto config = GetDollConfig();
+    if (events.mask != ModeMask(config, PortMode::Input)) return;
+    bool wake = false;
+    for (int i = 0; i < int(kChannels); ++i) {
+        if (!(events.changed & (1 << i))) continue;
+        const auto& rule = config.channels[i].input;
+        const bool active = events.Active(i, rule);
+        const bool trigger = events.Triggered(i, rule);
+        try {
+            if (rule.action == InputAction::Servo) {
+                if (!trigger && !rule.follow) continue;
+                const int angle = rule.follow && !active ? rule.rest_deg : rule.active_deg;
+                Json ack(PositionServo(rule.target - 1, angle, true,
+                         rule.follow ? std::nullopt : std::optional<int>(rule.rest_deg)), cJSON_Delete);
+            } else if (idle && trigger && rule.action == InputAction::Wake) {
+                wake = true;
+            } else if (idle && trigger && rule.action != InputAction::Report) {
+                const char* expression = rule.action == InputAction::Happy ? "happy" :
+                    rule.action == InputAction::Loving ? "loving" : "surprised";
+                Board::GetInstance().GetDisplay()->SetEmotion(expression);
+                emotion_until = esp_timer_get_time() + 2000000;
+                input_pending = true;
+            }
+        } catch (const std::exception& e) {
+            ESP_LOGW(kTag, "CH%d input action failed: %s", i + 1, e.what());
+        }
+    }
+    if (wake && app.GetDeviceState() == kDeviceStateIdle) app.ToggleChatState();
 }
 
 cJSON* ReadAngles() {
@@ -703,6 +833,8 @@ cJSON* one_g_servo::ProbeBoard() {
     const int effects = cJSON_HasObjectItem(info.get(), "max_effect") ?
         CheckField(info, "max_effect", 0, 255) : 0;
     if (!cJSON_AddNumberToObject(state.get(), "max_effect", effects)) throw std::bad_alloc();
+    cJSON_AddBoolToObject(state.get(), "io_events", cJSON_HasObjectItem(info.get(), "io") &&
+                          CheckField(info, "io", 0, 1));
     return state.release();
 }
 
@@ -724,7 +856,14 @@ cJSON* one_g_servo::ControlPort(int channel, PortMode mode, const RgbConfig* lig
     const bool high = (levels & (1 << (channel - 1))) != 0;
     cJSON_AddNumberToObject(reply.get(), "channel", channel);
     cJSON_AddNumberToObject(reply.get(), "level", high ? 1 : 0);
-    cJSON_AddBoolToObject(reply.get(), "pressed", !high);
+    const auto& rule = config.channels[channel - 1].input;
+    cJSON_AddBoolToObject(reply.get(), "pressed", high == rule.high);
+    {
+        const std::lock_guard<std::mutex> lock(uart_mutex);
+        cJSON_AddNumberToObject(reply.get(), "triggers",
+            (rule.high ? input_events.rises : input_events.falls)[channel - 1]);
+        cJSON_AddBoolToObject(reply.get(), "io_events", input_events.mask == inputs);
+    }
     return reply.release();
 }
 
@@ -815,9 +954,8 @@ std::string one_g_control::Execute(std::string_view command) {
         if (space == std::string_view::npos) break;
         command.remove_prefix(space + 1);
     }
-    auto number = [&](size_t i, int low, int high, int base = 10) {
+    auto parse = [](std::string_view field, int low, int high, int base) {
         int value = 0;
-        const auto field = fields[i];
         if (field.empty()) throw std::invalid_argument("empty");
         const auto end = field.data() + field.size();
         const auto parsed = std::from_chars(field.data(), end, value, base);
@@ -825,6 +963,9 @@ std::string one_g_control::Execute(std::string_view command) {
             throw std::invalid_argument("range");
         }
         return value;
+    };
+    auto number = [&](size_t i, int low, int high, int base = 10) {
+        return parse(fields[i], low, high, base);
     };
     try {
         const auto op = fields[0];
@@ -862,12 +1003,38 @@ std::string one_g_control::Execute(std::string_view command) {
             if (config.car_mode && config.channels[channel - 1].spin.wheel != Wheel::Independent)
                 return "ERR WHEEL";
             ack.reset(ControlDrive("spin", number(2, -100, 100), kWebDriveMs, channel));
+        } else if (op == "L" && n == 2 && fields[1].size() == 18) {
+            // "L " + channel, effect, RRGGBB, percent, on_ms, off_ms.
+            // Fixed-width hex lets a complete edit fit in one 20-byte ATT write.
+            const auto packed = fields[1];
+            const int channel = parse(packed.substr(0,1), 1, 4, 10);
+            const int rgb = parse(packed.substr(2,6), 0, 0xffffff, 16);
+            RgbConfig light{rgb >> 16, (rgb >> 8) & 255, rgb & 255,
+                            parse(packed.substr(8,2), 0, 100, 16),
+                            GetDollConfig().channels[channel - 1].light.led_count,
+                            parse(packed.substr(1,1), 2, 3, 10)};
+            light.SetTiming({parse(packed.substr(10,4), kMinLightStageMs, kMaxLightStageMs, 16),
+                             parse(packed.substr(14,4), kMinLightStageMs, kMaxLightStageMs, 16)});
+            ack.reset(ControlPort(channel, PortMode::Rgb, &light));
+        } else if (op == "T" && n == 4) {
+            // Human-readable timing-only command for generic BLE terminals.
+            const int channel = number(1, 1, 4);
+            const LightTiming timing{number(2,kMinLightStageMs,kMaxLightStageMs),
+                                     number(3,kMinLightStageMs,kMaxLightStageMs)};
+            if (!timing.Valid()) return "ERR ARG";
+            ack.reset(ControlPort(channel, PortMode::Rgb, nullptr));
+            RgbConfig light{CheckField(ack,"r",0,255), CheckField(ack,"g",0,255),
+                            CheckField(ack,"b",0,255), CheckField(ack,"brightness",0,100),
+                            CheckField(ack,"count",1,kMaxLeds), CheckField(ack,"effect",0,kMaxLightEffect)};
+            light.SetTiming(timing);
+            ack = RequestRgb(channel, &light);
         } else if (op == "L" && (n == 4 || n == 5) && fields[2].size() == 6) {
             const int channel = number(1, 1, 4);
             const int rgb = number(2, 0, 0xffffff, 16);
-            const RgbConfig light{rgb >> 16, (rgb >> 8) & 255, rgb & 255, number(3, 0, 100),
+            RgbConfig light{rgb >> 16, (rgb >> 8) & 255, rgb & 255, number(3, 0, 100),
                                   GetDollConfig().channels[channel - 1].light.led_count,
                                   n == 5 ? number(4, 0, kMaxLightEffect) : 0};
+            if (light.effect == 2) light.breathe = {1920,1920};
             ack.reset(ControlPort(channel, PortMode::Rgb, &light));
         } else if (op == "I" && n == 2) {
             const int channel = number(1, 1, 4);
@@ -918,6 +1085,38 @@ bool RestoreOneGServoDefaults() {
         ESP_LOGW(kTag, "Doll configuration reset, but the servo board did not confirm PWM reset: %s", e.what());
     }
     return true;
+}
+
+void EnableOneGInputActions() {
+    actions_enabled = true;
+    input_pending = true;
+}
+
+void StartOneGInputs() {
+    if (!ModeMask(GetDollConfig(), PortMode::Input)) return;
+    try {
+        const std::lock_guard<std::mutex> lock(uart_mutex);
+        EnsureServoUart();
+    } catch (const std::exception& e) {
+        ESP_LOGW(kTag, "Cannot start input monitor: %s", e.what());
+        return;
+    }
+    static esp_timer_handle_t timer = nullptr;
+    if (timer) return;
+    esp_timer_create_args_t args{};
+    args.name = "io_events";
+    args.skip_unhandled_events = true;
+    args.callback = [](void*) {
+        size_t bytes = 0;
+        if (!input_pending && (uart_get_buffered_data_len(kUart, &bytes) != ESP_OK || !bytes)) {
+            if (!actions_enabled || !sync_when_ready ||
+                Application::GetInstance().GetDeviceState() != kDeviceStateIdle) return;
+        }
+        if (!input_queued.exchange(true)) Application::GetInstance().Schedule(ProcessInputs);
+    };
+    input_pending = true;
+    if (esp_timer_create(&args, &timer) != ESP_OK || esp_timer_start_periodic(timer, 40000) != ESP_OK)
+        ESP_LOGE(kTag, "Cannot monitor input events");
 }
 
 void RegisterOneGServoMcpTools() {
@@ -1073,33 +1272,45 @@ void RegisterOneGServoMcpTools() {
             });
     }
     server.AddTool("self.rgb.set",
-        "设置玩偶 WS2812 灯带。channel 为灯带通道 1 到 4。effect 0 单色常亮，1 流动彩虹（忽略选色），2 单色呼吸。"
+        "设置玩偶 WS2812 灯带。channel 为灯带通道 1 到 4。effect 0 单色常亮，1 流动彩虹（默认），2 单色呼吸，3 闪烁。仅指定颜色时常亮。"
         "r/g/b 为 0 到 255，brightness 为最高亮度百分比，0 关灯。灯珠数量按网页配置。"
+        "on_ms 和 off_ms 同时指定渐亮/渐暗或亮/灭毫秒，每段 100～30000，合计至少 500。都为 0 沿用网页时长。"
         "不确定通道时先用 self.servo.get_angles 查看 mode。",
         PropertyList({
             Property("channel", kPropertyTypeInteger, 1, 4),
             Property("r", kPropertyTypeInteger, 255, 0, 255),
             Property("g", kPropertyTypeInteger, 255, 0, 255),
             Property("b", kPropertyTypeInteger, 255, 0, 255),
-            Property("brightness", kPropertyTypeInteger, 20, 0, 100),
-            Property("effect", kPropertyTypeInteger, 0, 0, kMaxLightEffect),
+            Property("brightness", kPropertyTypeInteger, 30, 0, 100),
+            Property("effect", kPropertyTypeInteger, 1, 0, kMaxLightEffect),
+            Property("on_ms", kPropertyTypeInteger, 0, 0, kMaxLightStageMs),
+            Property("off_ms", kPropertyTypeInteger, 0, 0, kMaxLightStageMs),
         }),
         [](const PropertyList& properties) -> ReturnValue {
             const int channel = properties["channel"].value<int>();
-            const RgbConfig light{properties["r"].value<int>(), properties["g"].value<int>(),
-                                  properties["b"].value<int>(), properties["brightness"].value<int>(),
-                                  GetDollConfig().channels.at(channel - 1).light.led_count,
-                                  properties["effect"].value<int>()};
+            auto light = GetDollConfig().channels.at(channel - 1).light;
+            light.r = properties["r"].value<int>();
+            light.g = properties["g"].value<int>();
+            light.b = properties["b"].value<int>();
+            light.brightness = properties["brightness"].value<int>();
+            light.effect = properties["effect"].value<int>();
+            // Older voice clients sent a colour without an effect number.
+            if (!properties["effect"].supplied() &&
+                (properties["r"].supplied() || properties["g"].supplied() || properties["b"].supplied())) {
+                light.effect = 0;
+            }
+            const LightTiming t{properties["on_ms"].value<int>(), properties["off_ms"].value<int>()};
+            if (t.on_ms || t.off_ms) light.SetTiming(t);
             return ControlPort(channel, PortMode::Rgb, &light);
         });
     server.AddTool("self.rgb.get",
-        "读取灯带通道 1 到 4 的设定颜色、最高亮度、灯珠数及 effect（0 常亮，1 流动彩虹，2 呼吸）。",
+        "读取灯带通道 1 到 4 的设定颜色、最高亮度、灯珠数及 effect（0 常亮，1 流动彩虹，2 呼吸，3 闪烁）。on_ms/off_ms 为两段毫秒数。",
         PropertyList({Property("channel", kPropertyTypeInteger, 1, 4)}),
         [](const PropertyList& properties) -> ReturnValue {
             return ControlPort(properties["channel"].value<int>(), PortMode::Rgb, nullptr);
         });
     server.AddTool("self.io.get",
-        "读取玩偶 IO 输入通道 1 到 4 的即时电平。开关接地时 level=0，pressed=true。"
+        "读取玩偶 IO 输入通道 1 到 4 的即时电平。pressed 表示有效电平，triggers 为本次启动以来的触摸或触发次数。"
         "不确定通道时先用 self.servo.get_angles 查看 mode。",
         PropertyList({Property("channel", kPropertyTypeInteger, 1, 4)}),
         [](const PropertyList& properties) -> ReturnValue {

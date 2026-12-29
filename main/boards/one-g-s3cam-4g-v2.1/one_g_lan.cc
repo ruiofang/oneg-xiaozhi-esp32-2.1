@@ -8,6 +8,8 @@
 #include <atomic>
 #include <charconv>
 #include <cstring>
+#include <mutex>
+#include <esp_wifi.h>
 #include <esp_http_server.h>
 #include <esp_heap_caps.h>
 #include <esp_mac.h>
@@ -74,9 +76,39 @@ esp_err_t Login(httpd_req_t* req) {
 // One bounded slot for the whole server. Commands use the existing application
 // thread so that MCP and local actions cannot race on the motion planner.
 SemaphoreHandle_t done;
-std::atomic<bool> pending{false};
+bool pending = false;  // HTTP task alone consumes the completion semaphore
 std::atomic<bool> lan_running{false};
 std::string response;
+
+// Keep the station awake during a drive. Restore the application's latest
+// power policy even when a client disappears without sending STOP.
+std::mutex ps_mutex;
+esp_timer_handle_t restore_timer = nullptr;
+int64_t awake_until = 0;
+wifi_ps_type_t resume_ps = WIFI_PS_MIN_MODEM;
+
+void KeepAwake() {
+    if (!restore_timer) return;
+    std::lock_guard<std::mutex> lock(ps_mutex);
+    if (!awake_until) {
+        if (esp_wifi_get_ps(&resume_ps) != ESP_OK || esp_wifi_set_ps(WIFI_PS_NONE) != ESP_OK) return;
+        if (esp_timer_start_once(restore_timer, 1500000) != ESP_OK) {
+            esp_wifi_set_ps(resume_ps);
+            return;
+        }
+    }
+    awake_until = esp_timer_get_time() + 1500000;
+}
+
+void RestorePower(void*) {
+    Application::GetInstance().Schedule([] {
+        std::lock_guard<std::mutex> lock(ps_mutex);
+        const auto remaining = awake_until - esp_timer_get_time();
+        if (remaining > 0 && esp_timer_start_once(restore_timer, remaining) == ESP_OK) return;
+        awake_until = 0;
+        if (esp_wifi_set_ps(resume_ps) != ESP_OK) ESP_LOGW(kTag, "Wi-Fi power restore failed");
+    });
+}
 
 esp_err_t Command(httpd_req_t* req) {
     char key[sizeof(session)]{};
@@ -103,6 +135,7 @@ esp_err_t Command(httpd_req_t* req) {
         return Send(req, "OK CLOSE");
     }
     if (text == "ARM") {
+        KeepAwake();
         drive_id = esp_random() | 1u;
         drive_deadline = now + one_g_servo::kWebDriveMs * 1000;
         return Send(req, std::to_string(drive_id).c_str());
@@ -114,31 +147,44 @@ esp_err_t Command(httpd_req_t* req) {
             httpd_req_get_hdr_value_str(req, "X-Drive", token, sizeof(token)) != ESP_OK ||
             token != std::to_string(drive_id))
             return Send(req, "ERR EXPIRED", "409 Conflict");
+        KeepAwake();
         drive_deadline = now + one_g_servo::kWebDriveMs * 1000;
     }
-    if (pending.exchange(true)) return Send(req, "ERR BUSY", "503 Service Unavailable");
-    xSemaphoreTake(done, 0); // Clear a completion left by a timed-out request.
+    if (pending && xSemaphoreTake(done, 0) != pdTRUE) {
+        drive_id = 0;
+        return Send(req, "ERR BUSY", "503 Service Unavailable");
+    }
+    pending = true;
     Application::GetInstance().Schedule([command = std::string(text), now] {
         response = command == "S" || esp_timer_get_time() - now < 200000
             ? one_g_control::Execute(command) : "ERR EXPIRED";
         xSemaphoreGive(done);
-        pending = false;
     });
     if (xSemaphoreTake(done, pdMS_TO_TICKS(850)) != pdTRUE) {
         drive_id = 0;
         return Send(req, "ERR TIMEOUT", "503 Service Unavailable");
     }
+    pending = false;
     if (response.starts_with("ERR")) drive_id = 0;
     return Send(req, response.c_str());
 }
 }  // namespace
+
+bool one_g_control::LanPowerSave(bool enabled) {
+    if (!lan_running) return false;
+    std::lock_guard<std::mutex> lock(ps_mutex);
+    const auto mode = enabled ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE;
+    if (awake_until) resume_ps = mode;
+    else if (esp_wifi_set_ps(mode) != ESP_OK) return false;
+    return true;
+}
 
 void one_g_control::StartLan() {
     const auto config = one_g_servo::GetRemoteConfig();
     if (config.bluetooth || config.pin < 100000) return;
     httpd_config_t settings = HTTPD_DEFAULT_CONFIG();
     settings.max_uri_handlers = 3;
-    settings.max_open_sockets = 2;
+    settings.max_open_sockets = 3; // browser preconnect, drive and independent STOP
     settings.lru_purge_enable = true;
     settings.recv_wait_timeout = 2;
     settings.send_wait_timeout = 2;
@@ -151,6 +197,10 @@ void one_g_control::StartLan() {
             {.uri = "/session", .method = HTTP_POST, .handler = Login},
             {.uri = "/command", .method = HTTP_POST, .handler = Command},
         };
+        esp_timer_create_args_t args{};
+        args.callback = RestorePower;
+        args.name = "lan_power";
+        if (esp_timer_create(&args, &restore_timer) != ESP_OK) ESP_LOGW(kTag, "No LAN power timer");
         bool valid = true;
         for (const auto& route : routes) valid &= httpd_register_uri_handler(server, &route) == ESP_OK;
         if (valid) {
@@ -158,6 +208,7 @@ void one_g_control::StartLan() {
             return;
         }
         httpd_stop(server);
+        if (restore_timer) esp_timer_delete(restore_timer);
     }
     if (done) vSemaphoreDelete(done);
     ESP_LOGE(kTag, "Cannot start local control page");

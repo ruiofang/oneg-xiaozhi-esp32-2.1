@@ -31,10 +31,10 @@ async function setup(browser, transport) {
     const lan = transport === 'web';
     const calls = [];
     let job, attempts = 0, polls = 0, restarts = 0, saved;
-    let stc = 'car1';
+    let stc = 'car1', lastLight;
     let config = {
         remote_mode: transport === 'ble' ? 'ble' : 'web',
-        ble_available: true, pin_set: transport !== 'first',
+        ble_available: true, pin_set: true, default_pin: transport === 'first',
         channels: [1, 2, 3, 4].map(channel => ({
             channel, mode: 0, wheel: 0, pin: 'P2' + (channel - 1), role: 5 - channel,
             min_deg: -90, max_deg: 90, low_us: 500, center_us: 1500, high_us: 2500,
@@ -54,7 +54,7 @@ async function setup(browser, transport) {
         case '/scan': return reply(post ? { success: true } : {
             scanning: false, support_5g: false, aps: [{ ssid: '客厅 Wi-Fi', rssi: -35, authmode: 3 }],
         });
-        case '/firmware/status': return reply({ phase: 'idle', running: { version: '2.1.3' } });
+        case '/firmware/status': return reply({ phase: 'idle', running: { version: '2.1.4', elf_sha256: app.subarray(176,208).toString('hex') } });
         case '/advanced/config': return reply({ ota_auto: false });
         case '/hardware/config':
             return reply({ panel: 0, modem, dual_screen: false, layout_available: true, doll_available: !modem });
@@ -65,13 +65,17 @@ async function setup(browser, transport) {
             if (data.action === 'probe') {
                 assert.deepEqual(data, { action: 'probe' });
                 if (stc === 'offline') return route.fulfill({ status: 500, body: 'STC 无回复。请检查 H6。' });
-                return reply({ ok: true, build: '20261228-' + stc, rgb_mask: stc === 'car1' ? 0 : 1,
-                               max_effect: stc === 'car3' ? 2 : 0,
+                return reply({ ok: true, build: (stc === 'rgb1' ? '20261229-' : '20261228-') + stc, rgb_mask: stc === 'car1' ? 0 : 1,
+                               max_effect: stc === 'rgb1' ? 3 : stc === 'car3' ? 2 : 0,
                                input_mask: 0, spin_mask: 0, enable_mask: 0, levels: 0 });
             }
             if (stc === 'car1') return route.fulfill({ status: 500, body: 'STC 未应用设置，rgb_mask 要求 1，实读 0。' });
             if (stc === 'lost') return route.abort();
-            return reply({ ok: true, ...data, count: data.led_count });
+            if (data.mode === 1 && data.effect !== undefined) {
+                lastLight = {ok:true, ...data, count:data.led_count};
+                if (data.effect === 2) Object.assign(lastLight, {on_ms:data.rise_ms,off_ms:data.fall_ms});
+            }
+            return reply(data.mode === 1 ? lastLight : {ok:true, ...data});
         }
         case '/doll/config':
             if (!post) return reply(config);
@@ -112,7 +116,7 @@ async function setup(browser, transport) {
     assert(!calls.includes('POST /doll/port'), 'Opening the AP must not query or change the STC');
     await page.click('[aria-controls=firmware-tab]');
     assert(await page.isVisible('#firmware-file'));
-    assert.match(await page.textContent('#firmware-version'), /2\.1\.3/);
+    assert.equal(await page.textContent('#firmware-version'), '当前运行版本 2.1.4 · 应用标识 '+app.subarray(176,180).toString('hex'));
     await page.click('[aria-controls=hardware-tab]');
     assert.equal(await page.inputValue('#hardware-uart'), String(modem));
     if (!modem) {
@@ -142,7 +146,51 @@ async function setup(browser, transport) {
             await testLight(/流动彩虹.*亮度 50%/);
             await ch1.locator('[name=effect]').selectOption('2');
             assert(await ch1.locator('[name=color]').isVisible());
-            await testLight(/呼吸灯.*RGB.*亮度 50%/);
+            await probe('rgb1', /20261229-rgb1.*自定义呼吸和闪烁时间/);
+            assert(!await ch1.getByText(/每次进入有效电平/).isVisible());
+            const time = key => ch1.locator('[name='+key+']');
+            const period = ch1.locator('.light-period');
+            const capture = async name => {
+                assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+                await page.setViewportSize({width:320,height:568});
+                assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+                await page.setViewportSize(viewport);
+                if (process.env.SENSOR_SHOT && transport==='ble') {
+                    await page.setViewportSize({width:414,height:1300});
+                    await ch1.evaluate(el=>el.scrollIntoView({block:'center'}));
+                    await ch1.screenshot({path:path.join(process.env.SENSOR_SHOT,name+'.png')});
+                    await page.setViewportSize(viewport);
+                }
+            };
+            await time('effect').selectOption('1');
+            await time('brightness').fill('30');
+            await testLight(/流动彩虹.*亮度 30%/);
+            await capture('rgb-rainbow');
+            await time('effect').selectOption('2');
+            assert.equal(await time('rise_ms').inputValue(),'1000');
+            assert(!await time('on_ms').isVisible());
+            await time('rise_ms').fill('650');
+            await time('fall_ms').fill('1350');
+            assert.equal(await period.textContent(), '每轮 2000 ms · 0.5 Hz');
+            await testLight(/呼吸灯.*RGB.*亮度 30%.*渐亮 650 ms，渐暗 1350 ms/);
+            await capture('rgb-breathe');
+            await time('effect').selectOption('3');
+            assert(!await time('rise_ms').isVisible());
+            await time('on_ms').fill('200');
+            await time('off_ms').fill('299');
+            assert.match(await period.textContent(),/至少 500/);
+            assert(!await page.locator('#doll-form').evaluate(el=>el.checkValidity()));
+            const before = calls.filter(x=>x==='POST /doll/port').length;
+            await ch1.getByRole('button',{name:'试灯'}).click();
+            assert.equal(calls.filter(x=>x==='POST /doll/port').length,before);
+            await time('off_ms').fill('800');
+            assert.equal(await period.textContent(), '每轮 1000 ms · 1 Hz');
+            await testLight(/闪烁灯.*亮灯 200 ms，灭灯 800 ms/);
+            await capture('rgb-blink');
+            await time('effect').selectOption('2');
+            assert.equal(await time('rise_ms').inputValue(),'650');
+            await ch1.getByRole('button',{name:'读取灯光'}).click();
+            await ch1.locator('.port-result').filter({hasText:/闪烁灯.*亮灯 200 ms/}).waitFor();
             await ch1.getByRole('button', {name: '关灯'}).click();
             await ch1.locator('.port-result').filter({hasText: /亮度 0%/}).waitFor();
             assert.equal(await ch1.locator('[name=effect]').inputValue(), '2');
@@ -153,13 +201,39 @@ async function setup(browser, transport) {
         assert.equal(await page.isChecked('#remote-ble'), transport === 'ble');
         assert.equal(await page.isChecked('#remote-lan'), transport !== 'ble');
         if (transport === 'first') {
+            if (process.env.SENSOR_SHOT) await page.locator('#remote-settings').screenshot({
+                path:path.join(process.env.SENSOR_SHOT,'default-code.png')
+            });
             await page.check('#remote-ble');
-            assert(!await page.locator('#doll-form').evaluate(el => el.checkValidity()));
+            assert.match(await page.getAttribute('#remote-pin','placeholder'),/123456/);
+            assert(await page.locator('#doll-form').evaluate(el => el.checkValidity()));
             await page.fill('#remote-pin', '000012');
             assert(!await page.locator('#doll-form').evaluate(el => el.checkValidity()));
             // A bad remote PIN must never block the separate Wi-Fi form.
         } else if (transport === 'ble') {
             await page.check('#remote-lan');
+            const panel = n => page.locator('.doll-channel').nth(n-1);
+            const field = (n,key) => panel(n).locator('[name='+key+']');
+            for (const i of [2,3]) {
+                await panel(i).locator('summary').click();
+                await field(i,'mode').selectOption('2');
+                await field(i,'io_action').selectOption('1');
+                assert.deepEqual(await field(i,'io_target').evaluate(el=>Array.from(el.options,o=>o.disabled)),[false,true,true,i===3,false]);
+                await field(i,'io_target').selectOption('4');
+            }
+            await page.click('#doll-save');
+            assert.match(await panel(3).locator('.port-result').textContent(),/其他输入占用/);
+            await field(3,'io_action').selectOption('5');
+            assert(!await field(3,'io_target').isVisible());
+            await field(3,'io_action').selectOption('3');
+            await field(3,'active_level').selectOption('1');
+            await field(2,'io_type').selectOption('1');
+            await field(2,'active_deg').fill('45');
+            await panel(4).locator('summary').click();
+            await field(4,'max_deg').fill('40');
+            await page.click('#doll-save');
+            assert.match(await panel(2).locator('.port-result').textContent(),/限位/);
+            await field(4,'max_deg').fill('90');
             const reboot = page.waitForResponse('**/reboot');
             await page.click('#doll-save');
             await reboot;
@@ -168,11 +242,29 @@ async function setup(browser, transport) {
             assert.equal(await page.locator('.port-result').first().textContent(), '');
             assert.equal(saved.remote_mode, 'web');
             assert.equal(saved.channels[0].effect, 2);
-            assert.equal(saved.channels[0].brightness, 50);
+            assert.equal(saved.channels[0].brightness, 30);
+            for (const [key,value] of Object.entries({rise_ms:650,fall_ms:1350,on_ms:200,off_ms:800}))
+                assert.equal(saved.channels[0][key],value);
+            assert.equal(saved.channels[1].active_deg,45);
+            assert.equal(saved.channels[1].io_target,4);
+            assert.equal(saved.channels[2].active_level,1);
             assert(!('control_pin' in saved));
             config.remote_mode = 'ble';
             await visit();
             assert.equal(await page.locator('.doll-channel [name=effect]').first().inputValue(), '2');
+            assert.equal(await field(1,'fall_ms').inputValue(),'1350');
+            assert.equal(await field(1,'off_ms').inputValue(),'800');
+            await page.click('#doll-tab-button');
+            assert.equal(await field(2,'io_type').inputValue(),'1');
+            assert.equal(await field(3,'io_action').inputValue(),'3');
+            if (process.env.SENSOR_SHOT) {
+                await page.setViewportSize({width:414,height:1100});
+                for (const i of [2,3]) {
+                    await panel(i).locator('summary').click();
+                    await panel(i).screenshot({path:path.join(process.env.SENSOR_SHOT,'input'+i+'.png')});
+                }
+                await page.setViewportSize(viewport);
+            }
         }
     }
     await page.click('[aria-controls=wifi-tab]');
@@ -210,12 +302,12 @@ async function drivePortal(browser) {
         '/hardware/config': {panel: 0, modem: false, dual_screen: false, doll_available: true},
         '/reboot': {success: true},
     };
-    let config = {car_mode: false, car_speed: 25, remote_mode: 'web', ble_available: true,
+    let config = {car_mode: false, car_speed: 25, remote_mode: 'web', ble_available: true, pin_set:true,
         channels: [1,2,3,4].map(channel => ({
             channel, mode: 0, wheel: 0, pin: 'P2' + (channel-1), role: 5-channel,
             stop_us: 1500, span_us: 300, spin_reversed: false, reversed: false, release_after_motion: true,
             min_deg: -90, max_deg: 90, low_us: 500, center_us: 1500, high_us: 2500, amplitude_deg: 30,
-            hold_ms: 400, count: 3, led_count: 60, r: 255, g: 128, b: 0, brightness: 0, custom_name: '',
+            hold_ms: 400, count: 3, led_count: 60, r: 255, g: 128, b: 0, brightness: 30, effect: 1, custom_name: '',
         }))};
     const calls = [];
     let fault = false, armDelay = 0, scanning = false, scanPolls = 0;
@@ -286,7 +378,8 @@ async function drivePortal(browser) {
         await panel(i).locator('summary').click();
         await field(i,'mode').selectOption(String(i-2));
     }
-    await field(3,'effect').selectOption('1');
+    assert.equal(await field(3,'effect').inputValue(),'1');
+    assert.equal(await field(3,'brightness').inputValue(),'30');
     await field(3,'brightness').fill('8');
     await page.click('#car-four');
     assert.equal(await field(3,'mode').inputValue(), '1');
@@ -471,6 +564,8 @@ async function remote(browser, ble, modes) {
     const commands = [], unexpected = [];
     const config = 'CFG ' + modes + (modes.includes('L') ? ' 25' : ' 0');
     let arm = 0;
+    let fault = '';
+    const renewals = [];
     const token = 'd'.repeat(32);
     if (ble) {
         await page.exposeFunction('notifyRemote', cmd => {
@@ -528,6 +623,13 @@ async function remote(browser, ble, modes) {
         commands.push(cmd);
         if (cmd === 'CFG') return reply(config);
         if (cmd === 'ARM') return reply(String(++arm));
+        if (cmd.startsWith('D ') && fault) {
+            if (fault === 'expired') return reply('ERR EXPIRED',409);
+            if (fault === 'board') return reply('ERR BOARD');
+            if (fault === 'lost') return route.abort();
+            renewals.push(Date.now());
+            return setTimeout(()=>reply('OK D').catch(()=>{}),fault === 'slow'?290:460);
+        }
         if (/^[DV] /.test(cmd) && headers['x-drive'] !== String(arm)) return reply('ERR EXPIRED', 409);
         if (cmd === 'I 4') return reply('I 4 0');
         if (cmd === 'CLOSE') return reply('OK CLOSE');
@@ -595,6 +697,30 @@ async function remote(browser, ble, modes) {
         await pause(70);
         assert.equal(commands.at(-1), 'S');
         assert.equal(commands.includes('ARM'), !ble);
+        if (!ble && modes === 'LRBI') {
+            fault = 'slow';
+            await button.hover();
+            await page.mouse.down();
+            await pause(1000);
+            await page.mouse.up();
+            await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('已确认停车'));
+            assert(renewals.length >= 3 && renewals[2]-renewals[1]<400);
+            for (const [kind,reason] of Object.entries({expired:'已过期',board:'扩展板未确认',lost:'局域网请求失败',timeout:'350 毫秒'})) {
+                fault = kind;
+                await button.hover();
+                await page.mouse.down();
+                await page.waitForFunction(reason => {
+                    const text = document.querySelector('#status').textContent;
+                    return text.includes(reason) && text.includes('已确认停车');
+                },reason);
+                await page.mouse.up();
+                const end = commands.length;
+                await pause(240);
+                assert.equal(commands.length,end);
+                assert.equal(commands.at(-1),'S');
+            }
+            fault = '';
+        }
         if (/[^LR]/.test(modes)) {
             await button.hover();
             await page.mouse.down();
@@ -629,22 +755,49 @@ async function remote(browser, ble, modes) {
         assert.equal(commands.at(-1), 'S');
     }
     if (modes.includes('B')) {
-        await page.getByText('点亮', { exact: true }).click();
-        await pause(75);
-        assert.equal(commands.at(-1), 'L 3 ff8000 10');
-        await page.selectOption('#channels select', '1');
+        const light = page.locator('#channels article').filter({hasText:'WS2812'});
+        const time = name=>light.locator('[name='+name+']');
+        const apply = light.getByText('点亮',{exact:true});
+        const sendLight = async expected=>{
+            await apply.click();
+            await pause(75);
+            assert.equal(commands.at(-1),expected);
+            assert(expected.length<=20);
+        };
+        assert.equal(await light.locator('select').inputValue(), '1');
         assert(!await page.isVisible('#channels [type=color]'));
-        await page.getByText('点亮', { exact: true }).click();
-        await pause(75);
-        assert.equal(commands.at(-1), 'L 3 ff8000 10 1');
+        await sendLight('L 3 ff8000 30 1');
+        await page.selectOption('#channels select','0');
+        await sendLight('L 3 ff8000 30');
         await page.selectOption('#channels select', '2');
         await page.locator('#channels [type=color]').fill('#22d3ab');
-        await page.getByText('点亮', { exact: true }).click();
-        await pause(75);
-        assert.equal(commands.at(-1), 'L 3 22d3ab 10 2');
+        await sendLight('L 3222d3ab1e03e803e8');
+        await time('rise_ms').fill('30000');
+        await time('fall_ms').fill('30000');
+        await sendLight('L 3222d3ab1e75307530');
+        await page.selectOption('#channels select','3');
+        assert(!await time('rise_ms').isVisible());
+        await time('on_ms').fill('99');
+        assert(await apply.isDisabled());
+        await time('on_ms').fill('200');
+        await time('off_ms').fill('250');
+        assert(await apply.isDisabled());
+        await time('off_ms').fill('800');
+        assert.equal(await light.locator('.light-time output').textContent(),'每轮 1000 ms · 1 Hz');
+        await sendLight('L 3322d3ab1e00c80320');
+        for (const width of [320, 1040, 390]) {
+            await page.setViewportSize({width,height:844});
+            assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        }
+        if (process.env.SENSOR_SHOT && !ble && modes==='LRBI')
+            await light.screenshot({path:path.join(process.env.SENSOR_SHOT,'rgb-remote.png')});
         if (process.env.SCREEN_DIR) await page.screenshot({
             path: path.join(process.env.SCREEN_DIR, (ble ? 'ble-' : 'lan-') + modes + '-ports.png'), fullPage: true,
         });
+        await page.selectOption('#channels select','2');
+        assert.equal(await time('fall_ms').inputValue(),'30000');
+        await time('rise_ms').fill('');
+        assert(await apply.isDisabled());
         await page.getByText('关灯', {exact:true}).click();
         await pause(75);
         assert.equal(commands.at(-1), 'L 3 000000 0');

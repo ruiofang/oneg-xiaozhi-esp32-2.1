@@ -131,6 +131,22 @@ static unsigned char ws_breathe(unsigned char value, unsigned char phase)
     return (unsigned char)(((unsigned short)value * envelope[phase] + 127u) / 255u);
 }
 
+/* 0 is peak, 48 is dark. Scale once per frame, never inside the pixel loop.
+ * Custom breathing starts at black and follows the same half-cosine table. */
+static unsigned char ws_timed_phase(const RgbSettings *rgb, unsigned short elapsed)
+{
+    unsigned short duration, remaining;
+    if (rgb->effect == RGB_BLINK) return elapsed < rgb->on_ms ? 0u : WS_PHASES / 2u;
+    if (elapsed < rgb->on_ms) {
+        remaining = rgb->on_ms - elapsed;
+        duration = rgb->on_ms;
+    } else {
+        remaining = elapsed - rgb->on_ms;
+        duration = rgb->off_ms;
+    }
+    return (unsigned char)(((unsigned long)remaining * (WS_PHASES / 2u) + duration / 2u) / duration);
+}
+
 static void ws_render(const RgbSettings *rgb, unsigned char phase)
 {
     unsigned char WS_RAM *out = ws_grb;
@@ -147,6 +163,8 @@ static void ws_render(const RgbSettings *rgb, unsigned char phase)
             r = ws_breathe(r, phase);
             g = ws_breathe(g, phase);
             b = ws_breathe(b, phase);
+        } else if (rgb->effect == RGB_BLINK && phase >= WS_PHASES / 2u) {
+            r = g = b = 0;
         }
         do {
             *out++ = g;

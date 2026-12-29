@@ -34,13 +34,16 @@ int request(const unsigned char *data, unsigned char len, char *out, unsigned ch
                         "-I", PROJECT, PROJECT / "servo_protocol.c", path / "wrapper.c",
                         "-o", path / "ports.so"], check=True)
         cls.request = c.CDLL(str(path / "ports.so")).request
+        cls.sample = c.CDLL(str(path / "ports.so")).servo_sample_inputs
+        cls.sample.argtypes = [c.c_void_p, c.c_ubyte, c.c_ubyte, c.c_char_p]
+        cls.sample.restype = c.c_ubyte
         cls.request.argtypes = [c.c_char_p, c.c_ubyte, c.c_char_p, c.c_ubyte]
 
     def exchange(self, data, levels=0, error=None, kind=0):
         raw = data if isinstance(data, bytes) else json.dumps({"id": 65535, **data}).encode()
-        out = c.create_string_buffer(114)
+        out = c.create_string_buffer(130)
         action, size = divmod(self.request(raw, len(raw), out, levels), 256)
-        self.assertLessEqual(size, 112)
+        self.assertLessEqual(size, 128)
         self.assertEqual(out.raw[size - 1:size + 1], b"\n\0")
         reply = json.loads(out.raw[:size])
         self.assertEqual(action, kind, reply)
@@ -53,6 +56,32 @@ int request(const unsigned char *data, unsigned char len, char *out, unsigned ch
     def setUp(self):
         self.exchange(dict(cmd="ports_set", rgb_mask=0, input_mask=0), kind=3)
         self.exchange(dict(cmd="set", enable_mask=0), kind=1)
+
+    def test_input_edges(self):
+        self.assertEqual(self.exchange(dict(cmd="info"))["io"], 1)
+        state = c.create_string_buffer(16)
+        out = c.create_string_buffer(114)
+        for mask in range(1, 16):
+            def poll(levels, edges=None):
+                n = self.sample(state, mask, levels, out)
+                if edges is None:
+                    self.assertEqual(n, 0)
+                else:
+                    self.assertEqual(out.raw[n-1:n], b"\n")
+                    self.assertEqual(json.loads(out.raw[:n]), dict(
+                        event="io", input_mask=mask, levels=levels & mask, changed=edges))
+            poll(0)
+            poll(255)
+            poll(255, 0)
+            poll(0)
+            poll(255)
+            poll(0)
+            poll(0, mask)
+            poll(0)
+            poll(255)
+            poll(255, mask)
+            poll(255)
+        self.assertFalse(self.sample(state, 0, 0, out))
 
     def test_all_port_combinations(self):
         for modes in product(range(3), repeat=4):
@@ -108,17 +137,18 @@ int request(const unsigned char *data, unsigned char len, char *out, unsigned ch
         self.assertEqual(off, {**light, "brightness": 0})
 
     def test_effect_ranges_legacy_and_mode_reset(self):
-        self.assertEqual(self.exchange(dict(cmd="info"))["max_effect"], 2)
+        self.assertEqual(self.exchange(dict(cmd="info"))["max_effect"], 3)
         self.exchange(dict(cmd="ports_set", rgb_mask=15, input_mask=0), kind=3)
         for ch in range(1, 5):
             set_light = dict(cmd="rgb_set", channel=ch)
             read = dict(cmd="rgb_get", channel=ch)
-            self.assertEqual(self.exchange(read)["effect"], 0)
+            preset = self.exchange(read)
+            self.assertEqual((preset["effect"],preset["brightness"],preset["count"]), (1,30,60))
             bright = self.exchange({**set_light, "r": 255, "g": 255, "b": 255, "brightness": 100,
                                     "count": 60, "effect": 1}, kind=2)
             self.assertEqual(bright["effect"], 1)
             self.assertEqual(self.exchange(read), bright)
-            for effect in [-1, 3, 256, 65535, 65536]:
+            for effect in [-1, 4, 256, 65535, 65536]:
                 self.exchange({**set_light, "r": 5, "effect": effect}, error="invalid_value")
             self.exchange({**read, "effect": 1}, error="invalid_request")
             self.exchange(dict(cmd="set", effect=1, enable_mask=0), error="invalid_request")
@@ -130,7 +160,33 @@ int request(const unsigned char *data, unsigned char len, char *out, unsigned ch
         self.exchange(dict(cmd="ports_set", rgb_mask=14, input_mask=1), kind=3)
         self.exchange(dict(cmd="ports_set", rgb_mask=15, input_mask=0), kind=3)
         self.assertEqual([self.exchange(dict(cmd="rgb_get", channel=i))["effect"]
-                          for i in range(1, 5)], [0, 2, 0, 1])
+                          for i in range(1, 5)], [1, 2, 0, 1])
+
+    def test_custom_time_validation_and_maximum_reply(self):
+        info = self.exchange(dict(cmd="info"))
+        self.assertEqual((info["build"],info["io"]), ("20261229-rgb1",1))
+        self.exchange(dict(cmd="ports_set", input_mask=0, rgb_mask=15), kind=3)
+        for ch in range(1,5):
+            get = dict(cmd="rgb_get", channel=ch)
+            set_ = dict(cmd="rgb_set", channel=ch)
+            on = dict(r=255, g=255, b=255, brightness=100, count=60, effect=3)
+            self.assertEqual(self.exchange({**set_, **on}, kind=2)["on_ms"], 500)
+            both = dict(on_ms=30000, off_ms=30000)
+            result = self.exchange({**set_, **on, **both}, kind=2)
+            self.assertEqual(result,dict(id=65535,ok=True,channel=ch,**on,**both))
+            self.assertEqual(len(json.dumps(result,separators=(",",":")))+1,127)
+            for first, second in [(0,500), (500,99), (100,399), (30001,500), (65535,65535), (-1,800)]:
+                self.exchange(dict(**set_, effect=2,r=1,on_ms=first,off_ms=second),error="invalid_value")
+            for change in (dict(on_ms=100),dict(off_ms=300),dict(**both,effect=0),dict(**both,effect=1)):
+                self.exchange(dict(**set_,**change),error="invalid_request")
+            self.exchange(dict(**get,**both), error="invalid_request")
+            self.assertEqual(self.exchange(get),result)
+            result = self.exchange(dict(**set_,on_ms=101,off_ms=399),kind=2)
+            self.assertEqual([result[k] for k in ("effect","on_ms","off_ms")],[3,101,399])
+            self.assertEqual(self.exchange(dict(**set_,brightness=0),kind=2),{**result,"brightness":0})
+            self.assertNotIn("on_ms",self.exchange(dict(**set_,effect=1),kind=2))
+            self.exchange(dict(**set_,**both),error="invalid_request")
+        self.exchange(dict(cmd="ports_set", input_mask=0, rgb_mask=0, **both),error="invalid_request")
 
 
 @unittest.skipUnless(build.LOCAL_SDCC.is_file(), "local SDCC MCS-251 required for assembly check")
@@ -146,6 +202,11 @@ class TimingTest(unittest.TestCase):
         helper = asm.split("_field_byte:", 1)[1].split("eret", 1)[0]
         self.assertRegex(helper, r"_field_byte_value_\w+ \+ 1\) >> 16\)\s+mov\s+a,@dpx\s+mov\s+dpl,a")
         self.assertEqual(len(re.findall(r"ecall\s+_field_byte\b", asm)), 11)
+        # Unlike the 8-bit fields, each stage must retain both bytes on MCS-251.
+        for key in ("on_ms", "off_ms"):
+            block = asm.split(f"rgb->{key} = values[FIELD_{key.upper()}];", 1)[1].split(";\tservo_protocol.c:", 1)[0]
+            self.assertEqual(len(re.findall(r"ecall\s+__gptrput\b", block)), 2)
+            self.assertRegex(block, r"ecall\s+__gptrput\s+inc\s+dpx")
         for field in ("ENABLE", "R", "G", "B", "BRIGHTNESS", "COUNT", "RGB_MASK", "INPUT_MASK", "EFFECT"):
             block = asm.split(f"field_byte(values[FIELD_{field}]);", 1)[1].split("ecall\t_field_byte", 1)[0]
             self.assertRegex(block, r"_parse_request_values_\w+ \+ 0x\w+\) >> 16\)")

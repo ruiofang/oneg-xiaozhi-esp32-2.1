@@ -552,8 +552,10 @@ private:
 
 public:
     void StartNetwork() override {
+        if (!hardware_.use_modem) StartOneGInputs();
         DualNetworkBoard::StartNetwork();
         // EnterWifiConfigMode owns the original AP server and never returns.
+        if (!hardware_.use_modem) EnableOneGInputActions();
         switch (remote_service_) {
             case RemoteService::Lan: one_g_control::StartLan(); break;
             case RemoteService::Bluetooth: one_g_control::StartBluetooth(); break;
@@ -680,7 +682,7 @@ public:
         if (!enabled) {
             power_save_timer_->WakeUp();
         }
-        DualNetworkBoard::SetPowerSaveMode(enabled);
+        if (!one_g_control::LanPowerSave(enabled)) DualNetworkBoard::SetPowerSaveMode(enabled);
         //ESP_LOGI(TAG, "WakeUp WifiBoard: enabled=%d", enabled);
     }
 

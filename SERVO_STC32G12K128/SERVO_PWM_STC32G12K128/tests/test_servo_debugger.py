@@ -318,6 +318,67 @@ class ServoDebuggerTest(unittest.TestCase):
         self.assertIn("effect 写入未生效", window.status.text())
         self.assertFalse(window.effects[0].isEnabled())
 
+    def test_custom_blink_and_breathe_readback(self):
+        self.configure_mixed()
+        w = self.window
+        # A new probe selects the new preset even after a legacy connection.
+        with patch.object(w, "pending_kind", "probe"):
+            w.show_info(dict(app="ONE-G-STC32G12K128", build="20261229-rgb1", max_effect=3))
+        w.update_controls()
+        effect = w.effects[0]
+        buttons = w.light_buttons[0]
+        self.assertEqual(effect.currentIndex(), 1)
+        self.assertEqual(w.lights[0]["brightness"].value(), 30)
+        self.assertTrue(effect.model().item(3).isEnabled())
+        effect.setCurrentIndex(3)
+        on, off = w.timings[0][3]
+        self.assertFalse(w.timings[0][2][0].isEnabled())
+        self.assertEqual((on.value(), off.value()), (500, 500))
+        on.setValue(200)
+        off.setValue(299)
+        old_request = self.request()
+        buttons["on"].click()
+        self.assertEqual(self.request(), old_request)
+        self.assertIn("至少 500", w.status.text())
+        for fx, first, second, label in ((3,200,800,"亮灯"), (2,650,1350,"渐亮"), (2,30000,30000,"渐亮")):
+            effect.setCurrentIndex(fx)
+            for box, ms in zip(w.timings[0][fx], (first, second)):
+                self.assertTrue(box.isEnabled())
+                box.setValue(ms)
+            buttons["on"].click()
+            data = self.request()
+            self.assertEqual(data.pop("cmd"), "rgb_set")
+            data.pop("id")
+            self.assertEqual((data["effect"],data["on_ms"],data["off_ms"]),(fx,first,second))
+            self.respond(**data)
+            self.assertEqual(self.request()["cmd"], "rgb_get")
+            self.respond(**data)
+            self.assertIn(f"{label} {first} ms", w.light_labels[0].text())
+            self.assertIn("Hz", w.light_labels[0].text())
+        effect.setCurrentIndex(3)
+        self.assertEqual((on.value(), off.value()), (200, 800))
+        buttons["read"].click()
+        data.update(effect=3, on_ms=111, off_ms=555)
+        self.respond(**data)
+        self.assertEqual((on.value(), off.value()), (111, 555))
+        buttons["on"].click()
+        self.respond(**data)
+        self.respond(**{**data,"off_ms":556})
+        self.assertIn("off_ms 写入未生效", w.status.text())
+        self.assertFalse(buttons["on"].isEnabled())
+
+    def test_offline_debugger_does_not_scan_ports(self):
+        with patch.object(debugger.list_ports, "comports") as ports, patch.object(debugger.serial, "Serial") as serial:
+            window = debugger.ServoDebugger(scan=False)
+            try:
+                self.assertEqual([box.currentIndex() for box in window.effects], [1]*4)
+                self.assertEqual([row["brightness"].value() for row in window.lights], [30]*4)
+                self.assertTrue(all(set(row) == {2,3} for row in window.timings))
+                ports.assert_not_called()
+                serial.assert_not_called()
+            finally:
+                window.close()
+
     def test_car1_ack_cannot_hide_mode_failure(self):
         self.begin_modes([1, 0, 0, 0])
         self.ports(0, 0)
@@ -351,9 +412,15 @@ class ServoDebuggerTest(unittest.TestCase):
         window.poll_inputs()
         self.assertEqual(len(self.serial.writes), 9)
         self.assertEqual(self.request()["cmd"], "ports_get")
+        before = window.pending_id, window.pending_kind
+        window.handle_reply(b'{"event":"io","input_mask":2,"levels":0,"changed":2}')
+        self.assertIn("主动上报", window.sample_label.text())
+        self.assertIn("低 0", window.level_labels[1].text())
+        window.handle_reply(b'{"event":"io","input_mask":2,"levels":7,"changed":2}')
+        self.assertIn("低 0", window.level_labels[1].text())
+        self.assertEqual(before, (window.pending_id, window.pending_kind))
         self.ports(1, 2, 8, 4, 0)
         self.assertIn("低 0", window.level_labels[1].text())
-        self.assertIn("按下", window.level_labels[1].text())
         window.tabs.setCurrentIndex(1)
         self.assertFalse(window.io_timer.isActive())
         window.tabs.setCurrentIndex(0)

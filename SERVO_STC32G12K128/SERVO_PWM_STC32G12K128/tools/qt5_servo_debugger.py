@@ -27,7 +27,9 @@ CHANNELS = ("CH1 / P20 / H2", "CH2 / P21 / H1",
 MODES = ("定位舵机", "WS2812 灯带", "IO 输入", "360° 连续旋转")
 MODE_KEYS = ("rgb_mask", "input_mask", "spin_mask")
 LIGHT_KEYS = ("r", "g", "b", "count", "brightness")
-LIGHT_EFFECTS = ("单色常亮", "流动彩虹", "呼吸灯")
+LIGHT_EFFECTS = ("单色常亮", "流动彩虹", "呼吸灯", "闪烁灯")
+TIME_KEYS = ("on_ms", "off_ms")
+TIME_LABELS = {2: ("渐亮", "渐暗"), 3: ("亮灯", "灭灯")}
 ERROR_HINTS = {
     "wrong_mode": "当前接口模式不匹配，请重新检测并应用模式",
     "unknown_command": "固件不支持此命令，请检查 STC 版本",
@@ -59,7 +61,7 @@ def spin_box(low, high, value, suffix=""):
 
 
 class ServoDebugger(QMainWindow):
-    def __init__(self):
+    def __init__(self, *, scan=True):
         super().__init__()
         self.port = None
         self.pending_id = None
@@ -92,7 +94,8 @@ class ServoDebugger(QMainWindow):
         self.live_timer = QTimer(self)
         self.live_timer.setSingleShot(True)
         self.live_timer.timeout.connect(self.flush_live)
-        self.refresh_ports()
+        if scan:
+            self.refresh_ports()
         self.update_controls()
 
     def build_ui(self):
@@ -145,7 +148,7 @@ class ServoDebugger(QMainWindow):
         log_bar = QHBoxLayout()
         log_bar.addWidget(QLabel("通信日志   ·   115200 8N1，无流控   ·   UART4 请交叉连接 TX / RX 并共地"), 1)
         self.log = QPlainTextEdit()
-        self.log.setLineWrapMode(QPlainTextEdit.NoWrap)
+        self.log.setLineWrapMode(QPlainTextEdit.WidgetWidth)
         self.log.setReadOnly(True)
         self.log.document().setMaximumBlockCount(1000)
         for label, action in (("复制日志", lambda: QApplication.clipboard().setText(self.log.toPlainText())),
@@ -204,7 +207,7 @@ class ServoDebugger(QMainWindow):
         actions.addWidget(self.sample_label, 1)
         layout.addLayout(actions)
         layout.addWidget(QLabel("先断电拔下要换模式的外设，再空载配置。STC 重启会清除临时设置，主控可重新下发网页配置。"))
-        layout.addWidget(QLabel("开关接信号脚与 GND。高电平 1 表示断开，低电平 0 表示按下。连续采样可能漏掉短脉冲。"))
+        layout.addWidget(QLabel("接地按键按下为低电平。传感器请实测。io1 自动上报变化，旧版可选连续采样。"))
 
     def build_lights_tab(self):
         page = QWidget()
@@ -213,6 +216,7 @@ class ServoDebugger(QMainWindow):
         grid = QGridLayout()
         layout.addLayout(grid)
         self.lights, self.swatches, self.light_buttons, self.light_labels, self.effects = [], [], [], [], []
+        self.timings = []
         for column, title in enumerate(("通道 / 灯效", "选色", "红 R", "绿 G", "蓝 B", "灯珠数", "最高亮度", "整串操作")):
             grid.addWidget(QLabel(title), 0, column)
         for i, name in enumerate(CHANNELS):
@@ -223,8 +227,8 @@ class ServoDebugger(QMainWindow):
             swatch.clicked.connect(lambda _, ch=i: self.pick_color(ch))
             grid.addWidget(swatch, row, 1)
             self.swatches.append(swatch)
-            fields = dict(r=spin_box(0, 255, 255), g=spin_box(0, 255, 0), b=spin_box(0, 255, 0),
-                          count=spin_box(1, 60, 60), brightness=spin_box(0, 100, 5, "%"))
+            fields = dict(r=spin_box(0, 255, 255), g=spin_box(0, 255, 128), b=spin_box(0, 255, 0),
+                          count=spin_box(1, 60, 60), brightness=spin_box(0, 100, 30, "%"))
             self.lights.append(fields)
             for col, (key, box) in enumerate(fields.items(), 2):
                 grid.addWidget(box, row, col)
@@ -242,14 +246,30 @@ class ServoDebugger(QMainWindow):
             grid.addLayout(actions, row, 7)
             effect = QComboBox()
             effect.addItems(LIGHT_EFFECTS)
+            effect.setCurrentIndex(1)
             effect.setAccessibleName(f"CH{i + 1} 灯光模式")
-            effect.setToolTip("流动彩虹自动生成多种颜色。呼吸灯按所选颜色渐亮、渐暗。动态灯效需要 STC car3 或更新版。")
+            effect.setToolTip("流动彩虹自动配色。呼吸灯和闪烁灯使用所选颜色，独立设定两段时间。")
             effect.currentIndexChanged.connect(self.update_controls)
             self.effects.append(effect)
             grid.addWidget(effect, row + 1, 0)
+            timing = {}
+            for fx, labels in TIME_LABELS.items():
+                boxes = []
+                for j, label in enumerate(labels):
+                    box = spin_box(100, 30000, 1000 if fx == 2 else 500, " ms")
+                    box.setPrefix(label + " ")
+                    box.setAccessibleName(f"CH{i+1} {label}时间")
+                    box.setStepType(QSpinBox.AdaptiveDecimalStepType)
+                    grid.addWidget(box, row+1, 1+2*j, 1, 2)
+                    boxes.append(box)
+                timing[fx] = boxes
+            self.timings.append(timing)
             self.light_labels.append(QLabel("请先将本路设成 WS2812 灯带"))
-            grid.addWidget(self.light_labels[-1], row + 1, 1, 1, 7)
-        layout.addWidget(QLabel("流动彩虹自动配色。呼吸灯按所选颜色渐亮渐暗。亮度 0 关灯。读取的是设定值，实际发光请现场确认。"))
+            self.light_labels[-1].setWordWrap(True)
+            grid.addWidget(self.light_labels[-1], row + 1, 5, 1, 3)
+        tip = QLabel("默认流动彩虹、30%。自定义时间和闪烁需 STC rgb1，每段 100～30000 ms，一轮至少 500 ms。读取的是设定值。")
+        tip.setWordWrap(True)
+        layout.addWidget(tip)
 
     def color(self, i):
         return QColor(*(self.lights[i][key].value() for key in ("r", "g", "b")))
@@ -258,7 +278,7 @@ class ServoDebugger(QMainWindow):
         color = self.color(i)
         swatch = self.swatches[i]
         swatch.setText(color.name().upper())
-        text = "#111" if color.lightness() > 140 or color.green() > 170 else "#fff"
+        text = "#111" if 299*color.red() + 587*color.green() + 114*color.blue() >= 128000 else "#fff"
         swatch.setStyleSheet(f"background-color: {color.name()}; color: {text}; padding: 4px 8px;")
 
     def pick_color(self, i):
@@ -365,6 +385,11 @@ class ServoDebugger(QMainWindow):
             self.neutrals[i].setEnabled(mode.isEnabled() and mode.currentIndex() == 3)
             light = ready and has_modes and self.modes[i] == 1
             self.effects[i].setEnabled(light and self.max_effect >= 2)
+            self.effects[i].model().item(3).setEnabled(self.max_effect >= 3)
+            for fx, boxes in self.timings[i].items():
+                for box in boxes:
+                    box.setVisible(self.max_effect >= 3 and self.effects[i].currentIndex() == fx)
+                    box.setEnabled(light and self.max_effect >= 3 and self.effects[i].currentIndex() == fx)
             selectable = light and self.effects[i].currentIndex() != 1
             self.swatches[i].setEnabled(selectable)
             for key, box in self.lights[i].items():
@@ -389,7 +414,9 @@ class ServoDebugger(QMainWindow):
             self.level_labels[i].setText("—")
             self.level_labels[i].setStyleSheet("")
             self.light_labels[i].setText("未读取")
-            self.effects[i].setCurrentIndex(0)
+            self.light_labels[i].setToolTip("")
+            self.light_labels[i].setMinimumHeight(0)
+            self.effects[i].setCurrentIndex(1)
             self.neutrals[i].setValue(1500)
             self.mode_boxes[i].setCurrentIndex(0)
 
@@ -461,6 +488,15 @@ class ServoDebugger(QMainWindow):
             request.update({key: box.value() for key, box in self.lights[i].items()})
             if self.max_effect >= 2:
                 request["effect"] = self.effects[i].currentIndex()
+                if request["effect"] > self.max_effect:
+                    self.status.setText("此灯效需要升级 STC 固件")
+                    return
+                if self.max_effect >= 3 and request["effect"] in TIME_LABELS:
+                    times = [box.value() for box in self.timings[i][request["effect"]]]
+                    if sum(times) < 500:
+                        self.status.setText("两段合计至少 500 ms，本次未发送")
+                        return
+                    request.update(zip(TIME_KEYS, times))
         self.light_request = request
         self.send_request(request, "light_write")
 
@@ -644,11 +680,18 @@ class ServoDebugger(QMainWindow):
             raise ValueError("固件标识无效")
         self.build_id = reply["build"]
         self.max_effect = number(reply, "max_effect", 0, 255) if "max_effect" in reply else 0
+        for effect in self.effects:
+            if self.max_effect < 2:
+                effect.setCurrentIndex(0)
+            elif self.pending_kind == "probe" or effect.currentIndex() > self.max_effect:
+                effect.setCurrentIndex(1)
         text = f"{reply['app']}   ·   {self.build_id}"
         if self.build_id == "20261228-car1":
             text += "   ·   已知模式和灯光写入异常，请升级到 car3 或更新版"
         elif self.max_effect < 2:
             text += "   ·   仅支持常亮，流动彩虹和呼吸灯需 car3 或更新版"
+        elif self.max_effect < 3:
+            text += "   ·   自定义时间和闪烁需升级至 rgb1"
         self.firmware.setText(text)
         self.status.setText("已读取固件版本")
         if self.pending_kind == "probe":
@@ -661,19 +704,40 @@ class ServoDebugger(QMainWindow):
         count = number(reply, "count", 1, 60)
         brightness = number(reply, "brightness", 0, 100)
         effect = number(reply, "effect", 0, len(LIGHT_EFFECTS) - 1) if self.max_effect >= 2 or "effect" in reply else 0
-        check_echo(reply, self.pending_request, ("channel", "effect", *LIGHT_KEYS))
+        times = None
+        if effect in TIME_LABELS:
+            if effect == 2 and not any(key in reply for key in TIME_KEYS):
+                times = (1920, 1920)  # Original 96-frame cycle.
+            else:
+                times = tuple(number(reply, k, 100, 30000) for k in TIME_KEYS)
+                if sum(times) < 500:
+                    raise ValueError("灯效时间无效")
+        keys = ("channel", "effect", *LIGHT_KEYS, *TIME_KEYS)
+        check_echo(reply, self.pending_request, keys)
         if self.pending_kind == "light_write":
             self.light_labels[i].setText("STC 已应答，正在独立回读…")
             return {"cmd": "rgb_get", "channel": channel}, "light_verify"
         if self.pending_kind == "light_verify":
-            check_echo(reply, self.light_request, ("channel", "effect", *LIGHT_KEYS))
+            check_echo(reply, self.light_request, keys)
         if self.pending_kind == "light_read":
             self.effects[i].setCurrentIndex(effect)
             for key, box in self.lights[i].items():
                 box.setValue(reply[key])
+            if times:
+                for box, value in zip(self.timings[i][effect], times):
+                    box.setValue(value)
         colors = "" if effect == 1 else f"RGB {color}，"
         text = f"CH{channel} 灯带实读   {count} 颗，{LIGHT_EFFECTS[effect]}，{colors}亮度 {brightness}%"
-        self.light_labels[i].setText(text)
+        short = f"{LIGHT_EFFECTS[effect]} · {count} 颗 · 亮度 {brightness}%"
+        if times:
+            duration = " / ".join(f"{label} {ms} ms" for label, ms in zip(TIME_LABELS[effect], times))
+            rate = f"{1000 / sum(times):.3g} Hz"
+            text += f"，{duration}（{rate}）"
+            short = f"亮度 {brightness}% · {duration} · {rate}"
+        label = self.light_labels[i]
+        label.setText(short)
+        label.setToolTip(text)
+        label.setMinimumHeight(label.fontMetrics().lineSpacing() * (2 if times else 1))
         self.status.setText(text)
 
     def show_ports(self, reply):
@@ -715,19 +779,15 @@ class ServoDebugger(QMainWindow):
             if changed or writing or kind in ("verify_modes", "scan"):
                 self.mode_boxes[i].setCurrentIndex(mode)
                 self.light_labels[i].setText("可试灯或读取设定" if mode == 1 else f"当前为{MODES[mode]}")
+                self.light_labels[i].setToolTip("")
+                self.light_labels[i].setMinimumHeight(0)
             self.mode_labels[i].setText(MODES[mode])
-            level = "—"
             value = MODES[mode]
             if mode == 2 and levels is not None:
-                high = bool(levels & (1 << i))
-                level = "高 1  ·  断开" if high else "低 0  ·  按下"
-                value = "高" if high else "低"
-            self.level_labels[i].setText(level)
-            if level == "—":
-                self.level_labels[i].setStyleSheet("")
+                value = self.show_level(i, levels)
             else:
-                colors = "color: #064f39; background: #daf6e7;" if high else "color: #653100; background: #ffebcf;"
-                self.level_labels[i].setStyleSheet(colors + " padding: 3px 6px; border-radius: 4px; font-weight: bold;")
+                self.level_labels[i].setText("—")
+                self.level_labels[i].setStyleSheet("")
             messages.append(f"CH{i+1} {value}")
         if levels is not None:
             self.sample_label.setText("最近采样  " + time.strftime("%H:%M:%S") if inputs
@@ -822,6 +882,29 @@ class ServoDebugger(QMainWindow):
             return self.show_light(reply)
         return self.show_servo(reply)
 
+    def show_level(self, i, levels):
+        high = bool(levels & (1 << i))
+        self.level_labels[i].setText("高 1" if high else "低 0")
+        colors = "color: #064f39; background: #daf6e7;" if high else "color: #653100; background: #ffebcf;"
+        self.level_labels[i].setStyleSheet(colors + " padding: 3px 6px; border-radius: 4px; font-weight: bold;")
+        return "高" if high else "低"
+
+    def show_event(self, reply):
+        mask, levels, edges = (reply.get(k) for k in ("input_mask", "levels", "changed"))
+        if (not self.modes or any(type(v) is not int or v < 0 for v in (mask, levels, edges))
+                or not mask or (levels | edges) & ~mask
+                or mask != sum(1 << i for i, mode in enumerate(self.modes) if mode == 2)):
+            return
+        self.last_levels = levels
+        changed = []
+        for i in range(4):
+            if mask & (1 << i):
+                value = self.show_level(i, levels)
+                if (edges or mask) & (1 << i):
+                    changed.append(f"CH{i+1} {value}")
+        self.sample_label.setText(("主动上报 " if edges else "输入初值 ") +
+                                  " · ".join(changed) + time.strftime("  %H:%M:%S"))
+
     def handle_reply(self, line):
         if self.pending_kind != "monitor":
             self.log_line("接收 < " + line.decode("ascii", errors="backslashreplace"))
@@ -829,6 +912,9 @@ class ServoDebugger(QMainWindow):
             reply = json.loads(line.decode("ascii"))
             if not isinstance(reply, dict):
                 raise ValueError("回复不是 JSON 对象")
+            if "id" not in reply and reply.get("event") == "io":
+                self.show_event(reply)
+                return
             reply_id = reply.get("id")
             if type(reply_id) is not int:
                 raise ValueError("回复 ID 无效")
@@ -855,6 +941,16 @@ class ServoDebugger(QMainWindow):
 
 
 def main():
+    if sys.argv[1:] == ["--check"]:
+        app = QApplication([sys.argv[0], "-platform", "offscreen"])
+        window = ServoDebugger(scan=False)
+        if (len(window.effects) != 4 or any(box.currentIndex() != 1 for box in window.effects)
+                or any(row["brightness"].value() != 30 for row in window.lights)
+                or any(set(times) != {2, 3} for times in window.timings)):
+            raise RuntimeError("灯光界面自检失败")
+        window.close()
+        print("ONE-G-STC-Debug  Qt OK  PySerial", serial.VERSION, " WS2812  4 channels  rainbow 30%  breathe/blink ms")
+        return 0
     app = QApplication(sys.argv)
     window = ServoDebugger()
     window.show()

@@ -1,6 +1,7 @@
-"""Standalone Windows updater for ONE-G STC32G12K128. No ESP32 writes."""
+"""Standalone Linux and Windows updater for ONE-G STC32G12K128. No ESP32 writes."""
 import contextlib
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import queue
 import sys
@@ -9,7 +10,6 @@ import time
 
 import stc
 from stc import APP, identify_code, query_application
-import windows_usb
 
 
 BUNDLED = Path(__file__).with_name("servo_pwm.hex")
@@ -18,22 +18,24 @@ BUNDLED = Path(__file__).with_name("servo_pwm.hex")
 @dataclass(frozen=True)
 class Target:
     port: str     # COM name or HID path
-    location: str
+    location: str | Path | None
     writer: bool
 
     @property
     def label(self):
         device = "USB Writer" if self.writer else self.port
+        if isinstance(self.location, Path):
+            return f"{device}  ·  USB {self.location.name}"
         return f"{device}  ·  {self.location or self.port}"
 
 
 def targets():
-    import hid
-    ports = windows_usb.cdc_ports(stc.CDC_USB_ID)
+    hid = stc.hid_module()
+    ports = stc.cdc_ports()
     result = [Target(port, location, False) for port, location in ports.items()]
     for device in hid.enumerate(*stc.USB_ID):
-        path = device["path"].decode("utf-8")
-        result.append(Target(path, windows_usb.usb_location(path, stc.USB_ID), True))
+        path = os.fsdecode(device["path"])
+        result.append(Target(path, stc.writer_location(path), True))
     return result
 
 
@@ -48,18 +50,17 @@ def select_target(selected, devices):
 
 
 def check_restart(location, expected, timeout=12):
-    return stc.check_restart(location, expected, timeout,
-                             ports=lambda: windows_usb.cdc_ports(stc.CDC_USB_ID),
-                             identify=query_application)
+    return stc.check_restart(location, expected, timeout, identify=query_application)
+
 
 def run_operation(selected, code, cancelling, progress):
     target = select_target(selected, targets())
     if target is None:
-        print("等待 60 秒。按住 SW1 给扩展板重新上电，识别为 USB Writer 后松开。")
+        print("等待设备连接，最长 60 秒。直接插入扩展板 USB，正常使用 CDC 串口，无需按键。")
         end = time.monotonic() + 60
         while not cancelling.wait(0.25):
             if time.monotonic() >= end:
-                raise ValueError("等待设备超时。请检查数据线和 SW1")
+                raise ValueError("等待设备超时。请检查 USB 数据线和串口。没有 CDC 时可按住 SW1 插入 USB，识别到 Writer 后松开。")
             target = select_target(None, targets())
             if target:
                 break
@@ -67,10 +68,15 @@ def run_operation(selected, code, cancelling, progress):
         return "已取消", "未写入固件"
     print("目标 " + target.label)
     if code is None and not target.writer:
-        build = query_application(target.port)
+        try:
+            build = query_application(target.port)
+        except stc.VersionUnsupported as exc:
+            return "当前程序不支持查版本", str(exc) + " 本次未写入。仍可通过 CDC 尝试升级，无需按键。"
         if build:
             return "读取成功", f"{APP}  ·  {build}"
-        return "应用未确认", "旧固件可能不支持查询。按住 SW1 重新上电后可读取芯片"
+        return "应用未确认", "未收到有效的版本回复。请检查串口占用和 USB 连接，再点「读取设备」。"
+    if code is not None:
+        stc.serial_module()
     progress(2, "正在连接 USB Writer")
     args = {"path": target.port} if target.writer else {"port": target.port}
     with stc.UsbIsp(**args) as isp:
@@ -106,12 +112,13 @@ def show_window():
     root.title("ONE-G  ·  STC 扩展板升级")
     root.configure(background="#f1f5f9")
     root.resizable(True, False)
-    root.option_add("*Font", ("Microsoft YaHei UI", 10))
+    family = "Microsoft YaHei UI" if os.name == "nt" else "Noto Sans CJK SC"
+    root.option_add("*Font", (family, 10))
     style = ttk.Style(root)
-    style.configure("TButton", font=("Microsoft YaHei UI", 10), padding=6)
+    style.configure("TButton", font=(family, 10), padding=6)
     style.configure("TCombobox", padding=6)
     style.configure("TFrame", background="#f1f5f9")
-    style.configure("TLabel", font=("Microsoft YaHei UI", 10), background="#f1f5f9", foreground="#23364c")
+    style.configure("TLabel", font=(family, 10), background="#f1f5f9", foreground="#23364c")
     frame = ttk.Frame(root, padding=22)
     frame.grid(sticky="nsew")
     root.columnconfigure(0, weight=1)
@@ -119,16 +126,16 @@ def show_window():
 
     def label(text, row, font=10, bold=False, color="#23364c"):
         item = ttk.Label(frame, text=text, foreground=color,
-                         font=("Microsoft YaHei UI", font, "bold" if bold else "normal"))
+                         font=(family, font, "bold" if bold else "normal"))
         item.grid(row=row, column=0, columnspan=2, sticky="w", pady=(6, 4))
         return item
 
     label("ONE-G   /   STC 扩展板升级", 0, 16, True)
     label("STC32G12K128    ·    USB-C    ·    24 MHz    ·    仅用于舵机扩展板", 1, color="#425f7c")
-    label("1    选择设备", 2, 11, True)
+    label("1    选择设备（正常使用 CDC 串口）", 2, 11, True)
     selector = ttk.Combobox(frame, state="readonly", width=48)
     selector.grid(row=3, column=0, sticky="ew", padx=(0, 8))
-    label("2    选择 HEX 固件", 4, 11, True)
+    label("2    待写入的 HEX 固件", 4, 11, True)
     file_label = ttk.Label(frame)
     file_label.grid(row=5, column=0, sticky="w")
     file_path = BUNDLED if BUNDLED.is_file() else stc.DEFAULT_HEX
@@ -140,9 +147,9 @@ def show_window():
     bar = ttk.Progressbar(frame, maximum=100)
     bar.grid(row=8, column=0, columnspan=2, sticky="ew", pady=(0, 8))
     log = tk.Text(frame, height=9, width=72, state="disabled", bg="#ffffff", fg="#1e3349",
-                  relief="flat", padx=9, pady=8, wrap="char", font=("Microsoft YaHei UI", 9))
+                  relief="flat", padx=9, pady=8, wrap="char", font=(family, 9))
     log.grid(row=9, column=0, columnspan=2, sticky="ew")
-    label("升级前断开车轮、舵机和灯带。写入中请勿断电或拔线。", 10, color="#895319")
+    label("升级前断电拔下 H6 和各路外设，仅接扩展板 USB。写入中请勿断电或拔线。", 10, color="#895319")
 
     def log_line(text):
         log.configure(state="normal")
@@ -157,10 +164,17 @@ def show_window():
         except Exception as exc:
             devices = []
             log_line(f"读取设备列表失败。{exc}")
+            selector["values"] = ["设备列表不可用，请检查后刷新"]
+            selector.current(0)
+            return
         selector["values"] = ["自动识别 · 只连接一块扩展板"] + [t.label for t in devices]
         selector.current(1 if len(devices) == 1 else 0)
-        log_line(f"检测到 {len(devices)} 个 STC 设备。" if devices else
-                 "未发现设备。可点“开始升级”，按住 SW1 重新上电，识别后松开。")
+        if not devices:
+            log_line("请直接插入扩展板 USB，点「刷新设备」。正常使用 CDC 串口，无需按键。")
+        elif len(devices) == 1 and not devices[0].writer:
+            log_line("已识别 CDC 串口。确认目标后可直接点「开始升级」，不用按 SW1。")
+        else:
+            log_line(f"检测到 {len(devices)} 个 STC 设备，请核对目标。")
 
     def select_file(path=None):
         nonlocal file_path
@@ -193,7 +207,10 @@ def show_window():
                 outcome = run_operation(target, code, cancel,
                                         lambda value, title: events.put(("progress", value, title)))
         except Exception as exc:
-            outcome = "操作失败", str(exc)
+            detail = str(exc)
+            if sys.platform.startswith("linux") and getattr(exc, "errno", None) == 13:
+                detail += "。请确认当前用户有串口读写权限。Ubuntu 可检查 dialout 用户组，加入后需注销并重新登录。"
+            outcome = "操作失败", detail
         events.put(("done", *outcome))
 
     def start(write):
@@ -259,8 +276,36 @@ def show_window():
     root.mainloop()
 
 
-if __name__ == "__main__":
-    if "--check" in sys.argv:
-        print(identify_code(stc.load_image(BUNDLED if BUNDLED.is_file() else stc.DEFAULT_HEX)))
+def self_check(image):
+    """Check bundled native modules without enumerating, opening or resetting any USB device."""
+    import tkinter
+    hid = stc.hid_module()
+    serial = stc.serial_module()
+    code = stc.load_image(image)
+    version = identify_code(code)
+    if not version:
+        raise ValueError("内置 HEX 缺少 ONE-G 应用版本标识")
+    hid.device()  # Instantiate only. Never call open() during offline checks.
+    tcl = tkinter.Tcl().eval("info patchlevel")
+    print(f"{APP}  {version}  {len(code)} bytes  HID OK  PySerial {serial.VERSION}  Tcl/Tk {tcl}")
+
+
+def main():
+    image = BUNDLED if BUNDLED.is_file() else stc.DEFAULT_HEX
+    if sys.argv[1:] == ["--check"]:
+        self_check(image)
+    elif sys.argv[1:] == ["--list"]:
+        print("\n".join(target.label for target in targets()) or "未发现 STC 扩展板")
+    elif len(sys.argv) > 1:
+        stc.main(bundled_image=image)
     else:
+        if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+            raise ValueError("请在 Linux 桌面打开窗口，或用 --help 查看命令行用法。--check 可离线自检。")
         show_window()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, ImportError) as exc:
+        sys.exit(f"{Path(sys.argv[0]).name}: {exc}")

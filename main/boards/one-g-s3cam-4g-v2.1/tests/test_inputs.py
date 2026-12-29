@@ -1,0 +1,195 @@
+"""Exercise ESP control and STC protocol together, replacing only the hardware."""
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+BOARD = Path(__file__).resolve().parents[1]
+PROJECT = BOARD.parents[2]
+STC = PROJECT/"SERVO_STC32G12K128/SERVO_PWM_STC32G12K128"
+
+
+class Inputs(unittest.TestCase):
+    def test_controller(self):
+        build = Path(os.getenv("BUILD_DIR", PROJECT/"build"))
+        sdk = Path(os.getenv("IDF_PATH", Path.home()/"esp/v5.5.2/esp-idf"))
+        json = sdk/"components/json/cJSON"
+        if not (json/"cJSON.c").is_file() or not (build/"config/sdkconfig.h").is_file():
+            self.skipTest("Build the ONE-G target first and set IDF_PATH")
+        config = (BOARD/"one_g_servo_config.cc").read_text()
+        servo = (BOARD/"one_g_servo.cc").read_text()
+        mcp = (PROJECT/"main/mcp_server.h").read_text()
+        def section(src, begin, end):
+            return src[src.index(begin):src.index(end, src.index(begin))]
+        # Host GCC 11 lacks constexpr std::string. The IDF build checks the
+        # static_assert, while this fixture uses the same defaults at runtime.
+        config = config.replace("constexpr DollConfig BuildDefaults", "DollConfig BuildDefaults")
+        config = config.replace(section(config, "static_assert([]", "int ReadInt("), "")
+        code = r"""
+#include "sdkconfig.h"
+#include "one_g_servo_config.h"
+#include "one_g_control.h"
+extern "C" {
+#include "servo_protocol.h"
+}
+#include <charconv>
+#include <variant>
+#include <functional>
+#include <map>
+#include <cassert>
+#include <atomic>
+#include <algorithm>
+#include <cstring>
+#include <optional>
+#include <memory>
+#include <mutex>
+#include <vector>
+#include <tuple>
+using namespace one_g_servo;
+""" + section(config, "constexpr char kTag", "DollConfig LoadConfig") + section(
+            config, "JsonText SerializeConfig", "esp_err_t SendJson") + r"""
+DollConfig cfg = BuildDefaults();
+DollConfig one_g_servo::GetDollConfig() {return cfg;}
+constexpr int kMaxMask=15, kUart=1;
+using TickType_t = int;
+#define pdMS_TO_TICKS(x) (x)
+#define ESP_LOGW(...) ((void)0)
+static int64_t now = 0;
+int64_t esp_timer_get_time() {return ++now;}
+std::string wire;
+int uart_read_bytes(int, char* buf, size_t n, int) {
+    n = std::min(n, wire.size());
+    memcpy(buf, wire.data(), n);
+    wire.erase(0,n);
+    return n;
+}
+enum State { boot, kDeviceStateIdle, kDeviceStateListening, kDeviceStateSpeaking };
+struct Application {
+    static Application& GetInstance(){static Application a;return a;}
+    State state=boot;
+    int wake=0;
+    State GetDeviceState(){return state;}
+    void ToggleChatState(){++wake;}
+};
+struct Board {
+    static Board& GetInstance(){static Board b;return b;}
+    Board* GetDisplay(){return this;}
+    std::string face;
+    void SetEmotion(const char* name){face=name;}
+};
+std::vector<std::tuple<int,int,int>> moves;
+cJSON* PositionServo(int i, int deg, bool enabled, std::optional<int> rest={}){
+    assert(enabled); moves.emplace_back(i,deg,rest.value_or(999));return nullptr;
+}
+void EnsureServoUart(){}
+ServoSettings stc{};
+int uart_write_bytes(int, const char* line, size_t n) {
+    char out[SERVO_RESPONSE_MAX];
+    ServoUpdate update{};
+    assert(n>1 && line[n-1]=='\n' && n-1<=SERVO_REQUEST_MAX);
+    auto length=servo_process_request(&stc, (const unsigned char*)line, n-1, out, 0, &update);
+    assert(length && length<=sizeof(out) && out[length-1]=='\n');
+    wire.append(out,length);
+    return n;
+}
+void StopDrive(){assert(false);}
+cJSON* MoveDoll(std::string_view,int){assert(false);return nullptr;}
+cJSON* one_g_servo::ControlDrive(std::string_view,int,int,int){assert(false);return nullptr;}
+""" + section(servo, "constexpr std::array<const char*, 5> kFields", "constexpr char kTag") + section(
+            servo, "std::mutex uart_mutex", "void EnsureServoUart() {") + section(
+            servo, "Json Exchange(", "cJSON* SendRequest") + section(
+            servo, "void ApplyModes(", "int ReadEnableMask()") + section(
+            servo, "cJSON* one_g_servo::ControlPort(", "namespace {") + section(
+            servo, "std::string one_g_control::Execute(", "void CenterActiveOneGDollMotion") + section(
+            servo, "void ProcessInputs()", "cJSON* ReadAngles()") + r"""
+""" + section(mcp, "enum PropertyType", "class McpTool") + r"""
+using ReturnValue=cJSON*;
+struct LightTools {
+    using Handler = std::function<cJSON*(const PropertyList&)>;
+    std::map<std::string,std::pair<PropertyList,Handler>> tools;
+    void AddTool(std::string name, const char*, PropertyList p,Handler f) {
+        tools.emplace(name, std::make_pair(p,f));
+    }
+    Json call(const char* name, std::map<std::string,int> fields) {
+        auto [props,fn]=tools.at(name);
+        for (auto& p:props) {
+            if(fields.contains(p.name())) p.set_value(fields.at(p.name()));
+            else assert(p.has_default_value());
+        }
+        return Json(fn(props),cJSON_Delete);
+    }
+};
+void RegisterLights(LightTools& server) {
+""" + section(servo, 'server.AddTool("self.rgb.set"', 'server.AddTool("self.io.get"') + r"""
+}
+#include "tests/light_protocol.inc"
+void event(int level, int changed) {
+    wire += "{\"event\":\"io\",\"input_mask\":6,\"levels\":"+std::to_string(level)+
+            ",\"changed\":"+std::to_string(changed)+"}\n";
+}
+int main() {
+    assert(!cfg.remote.bluetooth && cfg.remote.pin==123456);
+    auto &a=cfg.channels[1], &b=cfg.channels[2];
+    a.mode=b.mode=PortMode::Input;
+    a.input={true,false,InputAction::Servo,4,45,0};
+    b.input={false,true,InputAction::Loving};
+    cfg.remote={true,785236};
+    std::string web=SerializeConfig(cfg,true).get();
+    assert(web.find("785236")==std::string::npos);
+    assert(ParseConfig(web,false,cfg.remote).remote.pin==785236);
+    assert(ParseConfig(web,true).remote.pin==123456);
+    const auto saved=SerializeConfig(cfg,false);
+    assert(strlen(saved.get()) < kMaxConfigBytes);
+    cfg=ParseConfig(saved.get(),true);
+    assert(cfg.remote.pin==785236 && cfg.remote.bluetooth);
+    assert(a.input.target==4 && a.input.follow && b.input.high);
+    auto reject=[](DollConfig bad){
+        try { ParseConfig(SerializeConfig(bad,false).get()); assert(false); }
+        catch (const std::invalid_argument&) {}
+    };
+    for(auto mode:{PortMode::Spin,PortMode::Input,PortMode::Rgb}){
+        auto bad=cfg; bad.channels[3].mode=mode;reject(bad);
+    }
+    auto bad=cfg;bad.channels[2].input=a.input;reject(bad);
+    bad=cfg;bad.channels[3].max_deg=40;reject(bad);
+    bad=cfg;bad.remote.pin=123;reject(bad);
+    auto& app=Application::GetInstance();
+    auto& face=Board::GetInstance().face;
+    app.state=kDeviceStateIdle;
+    event(6,0); ProcessInputs(); // AP remains passive even if idle
+    assert(moves.empty() && face.empty());
+    actions_enabled=true; ProcessInputs();
+    assert(moves.size()==1 && moves.back()==std::make_tuple(3,0,999) && face.empty());
+    event(0,6); ProcessInputs();
+    assert(moves.size()==2 && moves.back()==std::make_tuple(3,45,999));
+    event(0,6); ProcessInputs(); assert(moves.size()==2);
+    wire=std::string(140,'x')+"\n{\"event\":\"io\",\"levels\":1}\n";
+    event(6,6);
+    wire+="{\"id\":8,\"ok\":true}\n{\"id\":9,\"ok\":true}\n";
+    assert(ReadReply(9)); ProcessInputs();
+    assert(face=="loving" && moves.back()==std::make_tuple(3,0,999));
+    now+=2100000;ProcessInputs();assert(face=="neutral");
+    b.input.action=InputAction::Wake;
+    event(2,4);event(6,4);ProcessInputs();assert(app.wake==1);
+    event(6,4);ProcessInputs();assert(app.wake==1);
+    app.state=kDeviceStateSpeaking;
+    event(2,4);event(6,4);ProcessInputs();assert(app.wake==1);
+    app.state=kDeviceStateIdle;
+    a.input.follow=false;a.input.rest_deg=-12;
+    event(4,2);event(6,2);ProcessInputs();
+    assert(moves.size()==4 && moves.back()==std::make_tuple(3,45,-12));
+    assert(input_events.falls[1]==2 && input_events.rises[2]==3);
+    event(0,0);ProcessInputs();assert(moves.size()==4 && app.wake==1);
+    check_lights();
+}
+"""
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            (tmp/"esp_http_server.h").write_text("using esp_err_t=int;using httpd_handle_t=void*;\n")
+            subprocess.run(["cc", "-c", json/"cJSON.c", "-o", tmp/"json.o"],check=True)
+            subprocess.run(["cc", "-c", STC/"servo_protocol.c", "-o", tmp/"stc.o"],check=True)
+            (tmp/"inputs.cc").write_text(code)
+            subprocess.run(["c++","-std=c++20","-I",tmp,"-I",BOARD,"-I",build/"config","-I",json,
+                            "-I",STC,tmp/"inputs.cc",tmp/"json.o",tmp/"stc.o","-o",tmp/"test"],check=True)
+            subprocess.run([tmp/"test"],check=True)

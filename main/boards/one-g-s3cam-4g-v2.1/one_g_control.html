@@ -31,9 +31,12 @@ input[type=color]{height:42px;background:white;border:1px solid #b9cbd5;border-r
 select{width:100%;min-height:44px;border:1px solid #b9cbd5;border-radius:9px;background:white;padding:7px;margin-top:5px}
 .light-sample{height:10px;margin:10px 0;border-radius:8px;background:var(--lamp)}
 .light-sample[data-effect="1"]{background:linear-gradient(90deg,#ff3232,#ffce00,#2ecc55,#05cede,#365dff,#dc29f0,#ff3232,#ffce00,#2ecc55,#05cede,#365dff,#dc29f0,#ff3232) 100%/200% 100%;animation:spectrum 3.84s linear infinite}
-.light-sample[data-effect="2"]{animation:breathe 3.84s ease-in-out infinite}
+.light-time{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}
+.light-time label{margin:4px 0}
+.light-time input{font-size:16px;border:1px solid #b9cbd5;border-radius:9px;padding:8px;margin-top:4px;background:#f6f8fa}
+.light-time output{grid-column:1/-1;margin:5px 0}
+.light-time output.error{color:#982f3b;font-size:14px}
 @keyframes spectrum{to{background-position:0}}
-@keyframes breathe{50%{opacity:.08}}
 @media(prefers-reduced-motion:reduce){.light-sample[data-effect]{animation:none}}
 .row>button{flex:1}
 output{font-size:15px;font-weight:650;color:var(--teal);font-variant-numeric:tabular-nums}
@@ -89,7 +92,7 @@ article h2 span{font-size:13px;color:var(--muted);font-weight:500;margin-left:8p
   <form id="auth" hidden>
     <h2>局域网遥控</h2>
     <label for="pin">六位控制码</label>
-    <input id="pin" autocomplete="off" type="password" inputmode="numeric" required pattern="[1-9][0-9]{5}" maxlength="6" placeholder="在配网热点的玩偶舵机页设置">
+    <input id="pin" autocomplete="off" type="password" inputmode="numeric" required pattern="[1-9][0-9]{5}" maxlength="6" placeholder="六位数字，在配网热点中修改">
     <button id="connect" class="primary">连接设备</button>
     <p>只在可信局域网使用。请用浏览器打开设备 IP 地址，HTTP 不加密。</p>
   </form>
@@ -153,7 +156,7 @@ $('bt-tip').textContent=$('pair').disabled ?
 status(ble?'等待蓝牙连接':'设备地址 '+location.host);
 const messages={'ERR PIN':'控制码不正确','ERR WAIT':'尝试次数过多，请等待 30 秒','ERR LOGIN':'会话已失效，请重新连接',
  'ERR ARG':'通道用途或参数不匹配，请检查配置与角度限位','ERR BOARD':'扩展板未确认，请检查接线和固件',
- 'ERR EXPIRED':'遥控超时，松开后再按','ERR BUSY':'设备忙，请稍后重试','ERR TIMEOUT':'扩展板响应超时'};
+ 'ERR EXPIRED':'行驶指令已过期','ERR BUSY':'主控忙','ERR TIMEOUT':'主控处理超时'};
 async function post(path,body,headers,timeout=1500) {
   const c = new AbortController();
   const timer = setTimeout(()=>c.abort(),timeout);
@@ -163,6 +166,10 @@ async function post(path,body,headers,timeout=1500) {
     if(text==='ERR LOGIN') offline();
     if(!r.ok || text.startsWith('ERR')) throw Error(messages[text]||'设备拒绝指令');
     return text;
+  } catch(e) {
+    if(c.signal.aborted) throw Error('网页等待超过 '+timeout+' 毫秒');
+    if(e instanceof TypeError) throw Error('局域网请求失败，请检查 Wi-Fi');
+    throw e;
   } finally {clearTimeout(timer)}
 }
 function notify(event) {
@@ -247,12 +254,12 @@ async function operation(cmd,title) {
   busy=true;
   try {
     const text=await send(cmd);
-    if(text.startsWith('I ')) status('CH'+text[2]+' · '+(text.endsWith('0')?'低电平，按键按下':'高电平，按键松开'));
+    if(text.startsWith('I ')) status('CH'+text[2]+' · '+(text.endsWith('0')?'低电平 0':'高电平 1'));
     else status(title+' · 已确认');
   } catch(e) {status(e.message,true)}
   finally {busy=false}
 }
-async function stop(force=false) {
+async function stop(force=false, reason='') {
   if((!force && !hold) || stopping || main.hidden) return;
   stopping=true;
   const active=hold;
@@ -264,8 +271,8 @@ async function stop(force=false) {
     // Let the current GATT write finish, never queue more movement behind it.
     if(ble && active?.sending) await active.sending.catch(()=>{});
     if(await send('S',900)!=='OK S') throw Error('stop');
-    status('扩展板已确认停车指令');
-  } catch(e) {status('停车未确认，请检查车辆和供电',true)}
+    status(reason ? reason+' · 已确认停车，请重新按住' : '扩展板已确认停车指令',!!reason);
+  } catch(e) {status((reason ? reason+' · ' : '')+'停车未确认，请检查车辆和供电（'+e.message+'）',true)}
   finally {stopping=false}
 }
 function bind(button,getCommand) {
@@ -280,22 +287,19 @@ function bind(button,getCommand) {
     }
     const active=hold={button,pointer:e.pointerId};
     button.classList.add('held');
-    const releaseOnError=async()=>{
-      if(active!==hold) return;
-      await stop();
-      status('通信中断，请核对车辆状态后重试',true);
-    };
     async function step() {
       if(hold!==active) return;
       try {
         const cmd=getCommand();
+        const started=performance.now();
         active.sending=send(cmd,350);
         const reply=await active.sending;
         if(hold!==active) return;
         if(reply!=='OK '+cmd[0]) throw Error('未确认');
         status('已下发 '+button.textContent+' · 松开停车');
-        active.timer=setTimeout(step,120);
-      } catch(e) {await releaseOnError()}
+        // One request in flight. Include the round trip in the renewal period.
+        active.timer=setTimeout(step,ble?120:Math.max(0,140-(performance.now()-started)));
+      } catch(e) {if(active===hold) await stop(false,e.message)}
     }
     if(!ble) {
       try {
@@ -303,7 +307,7 @@ function bind(button,getCommand) {
         if(hold!==active) return;
         if(!/^\d+$/.test(token)) throw Error('未确认');
         arm=token;
-      } catch(e) {await releaseOnError();return}
+      } catch(e) {if(active===hold) await stop(false,'启动授权失败 · '+e.message);return}
     }
     await step();
   }
@@ -395,23 +399,61 @@ function render(modes,speed) {
       button('执行',()=> 'A '+ch+' '+slider.value,true);
     }else if(mode==='B'){
       const caption=document.createElement('label'), effect=document.createElement('select');
-      ['单色常亮','流动彩虹','呼吸灯'].forEach((name,i)=>effect.add(new Option(name,i)));
+      ['单色常亮','流动彩虹','呼吸灯','闪烁灯'].forEach((name,i)=>effect.add(new Option(name,i)));
+      effect.value='1';
       caption.append('灯光模式',effect);panel.append(caption);
       const color=document.createElement('input');
       color.type='color';color.value='#ff8000';color.setAttribute('aria-label','灯光颜色');
       const sample=document.createElement('div');
       sample.className='light-sample';
       sample.title='灯效示意，实际效果以灯带为准';
-      panel.append(color,sample);
-      effect.onchange=color.oninput=()=>{
+      const timing=document.createElement('div'), period=document.createElement('output');
+      timing.className='light-time';
+      const stages=[['渐亮','rise_ms',1000],['渐暗','fall_ms',1000],['亮灯','on_ms',500],['灭灯','off_ms',500]]
+        .map(([title,name,value])=>{
+          const label=document.createElement('label'), input=document.createElement('input');
+          Object.assign(input,{name,type:'number',inputMode:'numeric',min:100,max:30000,step:1,required:true,value});
+          label.append(title+' (ms)',input);timing.append(label);
+          input.oninput=preview;
+          return input;
+        });
+      timing.append(period);
+      panel.append(color,timing,sample);
+      const bright=range('最高亮度','%',30,0);
+      button('关灯',()=> 'L '+ch+' 000000 0');
+      const selected=()=>effect.value==='2'?stages.slice(0,2):stages.slice(2);
+      const hex=(n,digits)=>n.toString(16).padStart(digits,'0');
+      const apply=button('点亮',()=>{
+        const rgb=color.value.slice(1);
+        if(Number(effect.value)<2) return 'L '+ch+' '+rgb+' '+bright.value+(effect.value==='0'?'':' 1');
+        // One 20-byte command carries both timings, even at the smallest BLE MTU.
+        return 'L '+ch+effect.value+rgb+hex(Number(bright.value),2)+selected().map(i=>hex(i.valueAsNumber,4)).join('');
+      },true);
+      let animation;
+      function preview(){
+        animation?.cancel();
         color.hidden=effect.value==='1';
         sample.dataset.effect=effect.value;
         sample.style.setProperty('--lamp',color.value);
-      };
-      effect.onchange();
-      const bright=range('最高亮度','%',10,0);
-      button('关灯',()=> 'L '+ch+' 000000 0');
-      button('点亮',()=> 'L '+ch+' '+color.value.slice(1)+' '+bright.value+(effect.value==='0'?'':' '+effect.value),true);
+        timing.hidden=Number(effect.value)<2;
+        apply.disabled=false;
+        if(timing.hidden)return;
+        const pair=selected(), [a,b]=pair.map(i=>i.valueAsNumber);
+        for(const input of stages) input.parentElement.hidden=input.disabled=!pair.includes(input);
+        apply.disabled=!pair.every(i=>i.validity.valid) || a+b<500;
+        period.classList.toggle('error',apply.disabled);
+        if(apply.disabled){
+          period.textContent='每段 100～30000 ms，合计至少 500 ms';
+          return;
+        }
+        period.textContent='每轮 '+(a+b)+' ms · '+Number((1000/(a+b)).toFixed(3))+' Hz';
+        if(!sample.animate||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+        const blink=effect.value==='3', easing=blink?'steps(1, end)':'ease-in-out';
+        animation=sample.animate([{opacity:blink?1:0,easing},{opacity:blink?0:1,easing,offset:a/(a+b)},
+          {opacity:blink?1:0}],{duration:a+b,iterations:Infinity});
+      }
+      effect.onchange=color.oninput=preview;
+      preview();
     }else if(mode==='I'){
       button('读取电平',()=> 'I '+ch);
     }else{
