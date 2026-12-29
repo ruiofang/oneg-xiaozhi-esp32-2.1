@@ -88,6 +88,7 @@ int PulseToAngle(const ServoChannel& channel, int pulse) {
 // Both the command path and the idle receiver feed one line decoder.
 // Keep partial lines across reads and never flush away a switch edge.
 std::mutex uart_mutex;
+struct DriveExpired {};
 InputEvents input_events;
 std::atomic<bool> input_pending{false};
 std::atomic<bool> input_queued{false};
@@ -206,13 +207,16 @@ void EnsureServoUart() {
     }
 }
 
-Json Exchange(const std::string& command, const std::string& fields = {}) {
+Json Exchange(const std::string& command, const std::string& fields = {}, int64_t send_before_us = 0) {
     static uint16_t next_id = 0;
     const std::lock_guard<std::mutex> lock(uart_mutex);
     EnsureServoUart();
     const uint16_t id = ++next_id;
     const std::string line = "{\"id\":" + std::to_string(id) + ",\"cmd\":\"" + command + "\"" + fields + "}\n";
     DrainInput();
+    // A different peripheral may have held UART1 since the HTTP lease check.
+    // Never send a stale movement after acquiring the port.
+    if (send_before_us && esp_timer_get_time() >= send_before_us) throw DriveExpired{};
     if (uart_write_bytes(kUart, line.data(), line.size()) != static_cast<int>(line.size())) {
         throw BoardError("主控 UART1 发送失败。");
     }
@@ -868,6 +872,10 @@ cJSON* one_g_servo::ControlPort(int channel, PortMode mode, const RgbConfig* lig
 }
 
 namespace {
+// Serialize voice, AP and LAN wheel changes. The positioning planner stays
+// on the application thread and uses only uart_mutex for individual frames.
+std::mutex drive_mutex;
+
 Json StopDrive() {
     auto reply = Exchange("stop");
     CheckField(reply, "drive_mask", 0, kMaxMask, 0);
@@ -885,10 +893,19 @@ std::pair<int, int> WheelSpeeds(std::string_view action, int speed) {
     if (action == "backward_right") return {-speed, -speed / 2};
     throw std::invalid_argument("未知行驶方向");
 }
-}  // namespace
+void TryStopDrive() {
+    try {
+        StopDrive();
+    } catch (const std::exception& e) {
+        ESP_LOGW(kTag, "Drive stop not confirmed: %s", e.what());
+    }
+}
 
-cJSON* one_g_servo::ControlDrive(std::string_view action, int speed, int duration_ms, int channel) {
+cJSON* RunDrive(std::string_view action, int speed, int duration_ms, int channel,
+                one_g_control::DriveWindow window) {
+    const std::lock_guard<std::mutex> lock(drive_mutex);
     if (action == "stop") return StopDrive().release();
+    if (window.send_before_us && esp_timer_get_time() >= window.send_before_us) throw DriveExpired{};
     const auto config = GetDollConfig();
     const bool single = action == "spin";
     if (single) {
@@ -915,10 +932,12 @@ cJSON* one_g_servo::ControlDrive(std::string_view action, int speed, int duratio
         mask |= 1 << i;
     }
     if (!mask) throw std::invalid_argument("未配置车轮");
-    // Require the timed STC protocol. Never fall back to a latched PWM write.
-    EnsureModes(config);
+    // Check the assignment once per press. STC validates spin_mask on every
+    // timed drive write. A reset mid-press must fail closed, not reconfigure
+    // a freshly booted board and restart its wheels.
+    if (!window.renewal) EnsureModes(config);
     try {
-        auto reply = Exchange("drive", fields);
+        auto reply = Exchange("drive", fields, window.send_before_us);
         CheckField(reply, "drive_mask", 0, kMaxMask, mask);
         for (size_t i = 0; i < kChannels; ++i) {
             if (mask & (1 << i)) CheckField(reply, kFields[i], kMinPulseUs, kMaxPulseUs, pulses[i]);
@@ -927,21 +946,23 @@ cJSON* one_g_servo::ControlDrive(std::string_view action, int speed, int duratio
         cJSON_AddNumberToObject(reply.get(), "speed", speed);
         return reply.release();
     } catch (const std::exception&) {
-        StopDriveIfConfigured();
+        TryStopDrive();
         throw;
     }
+}
+}  // namespace
+
+cJSON* one_g_servo::ControlDrive(std::string_view action, int speed, int duration_ms, int channel) {
+    return RunDrive(action, speed, duration_ms, channel, {});
 }
 
 void one_g_servo::StopDriveIfConfigured() {
     if (!ModeMask(GetDollConfig(), PortMode::Spin)) return;
-    try {
-        StopDrive();
-    } catch (const std::exception& e) {
-        ESP_LOGW(kTag, "Drive stop not confirmed: %s", e.what());
-    }
+    const std::lock_guard<std::mutex> lock(drive_mutex);
+    TryStopDrive();
 }
 
-std::string one_g_control::Execute(std::string_view command) {
+std::string one_g_control::Execute(std::string_view command, DriveWindow window) {
     // Short enough for a single ATT write at the default 23-byte MTU.
     if (command.empty() || command.size() > 20) return "ERR SIZE";
     while (command.ends_with('\n') || command.ends_with('\r')) command.remove_suffix(1);
@@ -970,8 +991,16 @@ std::string one_g_control::Execute(std::string_view command) {
     try {
         const auto op = fields[0];
         if (op == "S" && n == 1) {
+            const std::lock_guard<std::mutex> lock(drive_mutex);
             StopDrive();
             return "OK S";
+        }
+        if (op == "SPEED" && n == 2) {
+            const int speed = number(1, 1, 100);
+            const auto result = SetCarSpeed(speed);
+            if (result == ESP_ERR_INVALID_STATE) return "ERR ARG";
+            if (result != ESP_OK) return "ERR SAVE";
+            return "OK SPEED " + std::to_string(speed);
         }
         if (op == "CFG" && n == 1) {
             const auto config = GetDollConfig();
@@ -992,7 +1021,7 @@ std::string one_g_control::Execute(std::string_view command) {
                 "forward_left","forward_right","backward_left","backward_right"};
             auto entry = std::find(keys.begin(), keys.end(), fields[1]);
             if (entry == keys.end()) return "ERR ARG";
-            ack.reset(ControlDrive(actions[entry - keys.begin()], number(2, 1, 100), kWebDriveMs));
+            ack.reset(RunDrive(actions[entry - keys.begin()], number(2, 1, 100), kWebDriveMs, 0, window));
         } else if (op == "M" && n == 2 && !fields[1].empty()) {
             ack.reset(MoveDoll(fields[1], 0));
         } else if (op == "A" && n == 3) {
@@ -1002,7 +1031,7 @@ std::string one_g_control::Execute(std::string_view command) {
             const auto config = GetDollConfig();
             if (config.car_mode && config.channels[channel - 1].spin.wheel != Wheel::Independent)
                 return "ERR WHEEL";
-            ack.reset(ControlDrive("spin", number(2, -100, 100), kWebDriveMs, channel));
+            ack.reset(RunDrive("spin", number(2, -100, 100), kWebDriveMs, channel, window));
         } else if (op == "L" && n == 2 && fields[1].size() == 18) {
             // "L " + channel, effect, RRGGBB, percent, on_ms, off_ms.
             // Fixed-width hex lets a complete edit fit in one 20-byte ATT write.
@@ -1044,6 +1073,8 @@ std::string one_g_control::Execute(std::string_view command) {
             return "ERR ARG";
         }
         return "OK " + std::string(op);
+    } catch (const DriveExpired&) {
+        return "ERR EXPIRED";
     } catch (const std::invalid_argument&) {
         return "ERR ARG";
     } catch (const std::exception&) {
@@ -1247,17 +1278,19 @@ void RegisterOneGServoMcpTools() {
             }),
             [](const PropertyList& properties) -> ReturnValue {
                 const auto direction = properties["direction"].value<std::string>();
-                const int speed = properties["speed"].value<int>();
+                // The MCP tool can outlive several saves from a driving page.
+                const auto& argument = properties["speed"];
+                const int speed = argument.supplied() ? argument.value<int>() : ActiveCarSpeed();
                 return ControlDrive(speed ? direction : "stop", speed, properties["duration_ms"].value<int>());
             });
     }
     if (ModeMask(config, PortMode::Spin)) {
         server.AddTool("self.servo.spin",
-            "独立 360° 连续旋转舵机。channel 1～4，speed 为有符号百分比，负数反转，0 停止所有连续旋转。"
+            "独立 360° 连续旋转舵机。channel 1～4，speed 为有符号百分比，默认 50%，负数反转，0 停止所有连续旋转。"
             "duration_ms 100～3000 毫秒，默认 500。小车轮请用 self.car.move。",
             PropertyList({
                 Property("channel", kPropertyTypeInteger, 1, 4),
-                Property("speed", kPropertyTypeInteger, -100, 100),
+                Property("speed", kPropertyTypeInteger, kDefaultSpeed, -100, 100),
                 Property("duration_ms", kPropertyTypeInteger, 500, 100, kMaxDriveMs),
             }),
             [](const PropertyList& properties) -> ReturnValue {

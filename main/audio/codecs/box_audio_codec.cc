@@ -25,6 +25,9 @@ BoxAudioCodec::BoxAudioCodec(void* i2c_master_handle, int input_sample_rate, int
     CreateDuplexChannels(mclk, bclk, ws, dout, din);
 
     // Do initialize of related interface: data_if, ctrl_if and gpio_if
+#if defined(CONFIG_BOARD_TYPE_ONE_G_S3CAM_4G_V2_1)
+    data_if_ = &fixed_i2s_;
+#else
     audio_codec_i2s_cfg_t i2s_cfg = {
         .port = I2S_NUM_0,
         .rx_handle = rx_handle_,
@@ -32,6 +35,7 @@ BoxAudioCodec::BoxAudioCodec(void* i2c_master_handle, int input_sample_rate, int
     };
     data_if_ = audio_codec_new_i2s_data(&i2s_cfg);
     assert(data_if_ != NULL);
+#endif
 
     // Output
     audio_codec_i2c_cfg_t i2c_cfg = {
@@ -94,7 +98,9 @@ BoxAudioCodec::~BoxAudioCodec() {
     audio_codec_delete_codec_if(out_codec_if_);
     audio_codec_delete_ctrl_if(out_ctrl_if_);
     audio_codec_delete_gpio_if(gpio_if_);
+#if !defined(CONFIG_BOARD_TYPE_ONE_G_S3CAM_4G_V2_1)
     audio_codec_delete_data_if(data_if_);
+#endif
 }
 
 void BoxAudioCodec::CreateDuplexChannels(gpio_num_t mclk, gpio_num_t bclk, gpio_num_t ws, gpio_num_t dout, gpio_num_t din) {
@@ -109,8 +115,6 @@ void BoxAudioCodec::CreateDuplexChannels(gpio_num_t mclk, gpio_num_t bclk, gpio_
         .auto_clear_before_cb = false,
         .intr_priority = 0,
     };
-    ESP_ERROR_CHECK(i2s_new_channel(&chan_cfg, &tx_handle_, &rx_handle_));
-
     i2s_std_config_t std_cfg = {
         .clk_cfg = {
             .sample_rate_hz = (uint32_t)output_sample_rate_,
@@ -187,8 +191,15 @@ void BoxAudioCodec::CreateDuplexChannels(gpio_num_t mclk, gpio_num_t bclk, gpio_
         }
     };
 
+#if defined(CONFIG_BOARD_TYPE_ONE_G_S3CAM_4G_V2_1)
+    // The fixed interface owns both handles, so AudioCodec::Start() only
+    // turns them on via EnableInput/EnableOutput, once per power transition.
+    fixed_i2s_.Init(chan_cfg, std_cfg, tdm_cfg);
+#else
+    ESP_ERROR_CHECK(i2s_new_channel(&chan_cfg, &tx_handle_, &rx_handle_));
     ESP_ERROR_CHECK(i2s_channel_init_std_mode(tx_handle_, &std_cfg));
     ESP_ERROR_CHECK(i2s_channel_init_tdm_mode(rx_handle_, &tdm_cfg));
+#endif
     ESP_LOGI(TAG, "Duplex channels created");
 }
 

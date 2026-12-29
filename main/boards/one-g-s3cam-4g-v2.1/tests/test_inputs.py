@@ -49,27 +49,53 @@ extern "C" {
 using namespace one_g_servo;
 """ + section(config, "constexpr char kTag", "DollConfig LoadConfig") + section(
             config, "JsonText SerializeConfig", "esp_err_t SendJson") + r"""
-DollConfig cfg = BuildDefaults();
-DollConfig one_g_servo::GetDollConfig() {return cfg;}
+namespace one_g_servo {
+using nvs_handle_t=int;
+constexpr int ESP_OK=0, ESP_ERR_INVALID_ARG=1, ESP_ERR_INVALID_STATE=2, ESP_ERR_INVALID_SIZE=3,
+              ESP_ERR_NO_MEM=4, ESP_ERR_NVS_NOT_FOUND=5, NVS_READWRITE=1, NVS_READONLY=0;
+static std::string committed, pending;
+static bool fail_commit=false;
+static int commits=0;
+int nvs_open(const char*,int mode,int* handle) { *handle=mode;return ESP_OK; }
+int nvs_get_str(int,const char*,char* buf,size_t* len) {
+    if (committed.empty()) return ESP_ERR_NVS_NOT_FOUND;
+    if (buf) {assert(*len>committed.size());memcpy(buf,committed.c_str(),*len);}
+    *len=committed.size()+1;
+    return ESP_OK;
+}
+int nvs_set_str(int,const char*,const char* text) {pending=text;return ESP_OK;}
+int nvs_commit(int) {
+    if (fail_commit) return 99;
+    committed=pending; ++commits; return ESP_OK;
+}
+void nvs_close(int) {}
+#define ESP_LOGW(...) ((void)0)
+""" + section(config, "DollConfig LoadConfig", "JsonText SerializeConfig") + section(
+            config, "DollConfig GetDollConfig", "esp_err_t SetReleaseAfterMotion") + r"""
+}
+DollConfig& cfg = State().config;
 constexpr int kMaxMask=15, kUart=1;
 using TickType_t = int;
 #define pdMS_TO_TICKS(x) (x)
 #define ESP_LOGW(...) ((void)0)
 static int64_t now = 0;
 int64_t esp_timer_get_time() {return ++now;}
+unsigned esp_random(){return 32;}
 std::string wire;
+int drain_delay_us=0;
 int uart_read_bytes(int, char* buf, size_t n, int) {
+    if(n>1){now+=drain_delay_us;drain_delay_us=0;}
     n = std::min(n, wire.size());
     memcpy(buf, wire.data(), n);
     wire.erase(0,n);
     return n;
 }
-enum State { boot, kDeviceStateIdle, kDeviceStateListening, kDeviceStateSpeaking };
+enum AppState { boot, kDeviceStateIdle, kDeviceStateListening, kDeviceStateSpeaking };
 struct Application {
     static Application& GetInstance(){static Application a;return a;}
-    State state=boot;
+    AppState state=boot;
     int wake=0;
-    State GetDeviceState(){return state;}
+    AppState GetDeviceState(){return state;}
     void ToggleChatState(){++wake;}
 };
 struct Board {
@@ -84,25 +110,27 @@ cJSON* PositionServo(int i, int deg, bool enabled, std::optional<int> rest={}){
 }
 void EnsureServoUart(){}
 ServoSettings stc{};
+std::map<std::string,int> counts;
 int uart_write_bytes(int, const char* line, size_t n) {
     char out[SERVO_RESPONSE_MAX];
     ServoUpdate update{};
     assert(n>1 && line[n-1]=='\n' && n-1<=SERVO_REQUEST_MAX);
+    Json request(cJSON_ParseWithLength(line,n),cJSON_Delete);
+    ++counts[cJSON_GetStringValue(cJSON_GetObjectItem(request.get(),"cmd"))];
     auto length=servo_process_request(&stc, (const unsigned char*)line, n-1, out, 0, &update);
     assert(length && length<=sizeof(out) && out[length-1]=='\n');
     wire.append(out,length);
     return n;
 }
-void StopDrive(){assert(false);}
 cJSON* MoveDoll(std::string_view,int){assert(false);return nullptr;}
-cJSON* one_g_servo::ControlDrive(std::string_view,int,int,int){assert(false);return nullptr;}
 """ + section(servo, "constexpr std::array<const char*, 5> kFields", "constexpr char kTag") + section(
             servo, "std::mutex uart_mutex", "void EnsureServoUart() {") + section(
             servo, "Json Exchange(", "cJSON* SendRequest") + section(
             servo, "void ApplyModes(", "int ReadEnableMask()") + section(
             servo, "cJSON* one_g_servo::ControlPort(", "namespace {") + section(
-            servo, "std::string one_g_control::Execute(", "void CenterActiveOneGDollMotion") + section(
+            servo, "namespace {\n// Serialize voice", "void CenterActiveOneGDollMotion") + section(
             servo, "void ProcessInputs()", "cJSON* ReadAngles()") + r"""
+""" + section(config, "int drive_token = 0;", "enum class PostKind") + r"""
 """ + section(mcp, "enum PropertyType", "class McpTool") + r"""
 using ReturnValue=cJSON*;
 struct LightTools {
@@ -120,16 +148,23 @@ struct LightTools {
         return Json(fn(props),cJSON_Delete);
     }
 };
+void RegisterDrive(LightTools& server) {
+    const auto config=GetDollConfig();
+    if(config.car_mode) {
+""" + section(servo, 'server.AddTool("self.car.move"', 'server.AddTool("self.rgb.set"') + r"""
+}
 void RegisterLights(LightTools& server) {
 """ + section(servo, 'server.AddTool("self.rgb.set"', 'server.AddTool("self.io.get"') + r"""
 }
 #include "tests/light_protocol.inc"
+#include "tests/drive_protocol.inc"
 void event(int level, int changed) {
     wire += "{\"event\":\"io\",\"input_mask\":6,\"levels\":"+std::to_string(level)+
             ",\"changed\":"+std::to_string(changed)+"}\n";
 }
 int main() {
-    assert(!cfg.remote.bluetooth && cfg.remote.pin==123456);
+    assert(!cfg.remote.bluetooth && cfg.remote.pin==123456 && cfg.car_speed==50);
+    assert(!ActiveCarSpeed() && one_g_control::Execute("SPEED 50")=="ERR ARG");
     auto &a=cfg.channels[1], &b=cfg.channels[2];
     a.mode=b.mode=PortMode::Input;
     a.input={true,false,InputAction::Servo,4,45,0};
@@ -182,6 +217,7 @@ int main() {
     assert(input_events.falls[1]==2 && input_events.rises[2]==3);
     event(0,0);ProcessInputs();assert(moves.size()==4 && app.wake==1);
     check_lights();
+    check_drive();
 }
 """
         with tempfile.TemporaryDirectory() as d:

@@ -94,6 +94,7 @@ struct ServoChannel {
 };
 
 inline constexpr int kDefaultPin = 123456;
+inline constexpr int kDefaultSpeed = 50;
 struct RemoteConfig {
     bool bluetooth = false;
     int pin = kDefaultPin;
@@ -102,12 +103,15 @@ struct RemoteConfig {
 struct DollConfig {
     std::array<ServoChannel, kChannels> channels;
     bool car_mode = false;
-    int car_speed = 25;
+    int car_speed = kDefaultSpeed;
     RemoteConfig remote{};
 };
 
 DollConfig GetDollConfig();
 RemoteConfig GetRemoteConfig();
+// Returns 0 outside car mode. Reading CFG in the BLE host must never wait for flash.
+int ActiveCarSpeed();
+esp_err_t SetCarSpeed(int speed);
 // Only locally generated messages from this exception may be shown on the portal.
 class BoardError : public std::runtime_error {
 public:

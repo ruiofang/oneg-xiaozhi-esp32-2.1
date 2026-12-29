@@ -18,6 +18,9 @@
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 
+// ESP-IDF's NimBLE examples declare this C entry point locally.
+extern "C" void ble_store_config_init(void);
+
 namespace {
 constexpr char kTag[] = "OneGBle";
 // Nordic UART Service, 6e40000{1,2,3}-b5a3-f393-e0a9-e50e24dcca9e, little endian.
@@ -29,15 +32,18 @@ const ble_uuid128_t tx_id = NUS_UUID(3);
 uint16_t tx_handle;
 uint8_t address_type;
 uint32_t passkey;
+std::string config_prefix;
 std::atomic<uint32_t> generation{0};
 std::atomic<bool> pending{false}, stop_pending{false};
 std::atomic<bool> running{false};
 bool authenticated = false;
 
-void Notify(uint16_t connection, std::string text) {
+bool Notify(uint16_t connection, std::string text) {
     text += '\n';
     auto* packet = ble_hs_mbuf_from_flat(text.data(), text.size());
-    if (packet) ble_gatts_notify_custom(connection, tx_handle, packet);
+    const int result = packet ? ble_gatts_notify_custom(connection, tx_handle, packet) : BLE_HS_ENOMEM;
+    if (result) ESP_LOGW(kTag, "BLE notification failed (%d)", result);
+    return result == 0;
 }
 
 // The host task must not block on UART or retain a queue of stale motion requests.
@@ -51,6 +57,12 @@ int Access(uint16_t connection, uint16_t, ble_gatt_access_ctxt* ctx, void*) {
         return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
     std::string command(message, size);
     while (!command.empty() && (command.back() == '\r' || command.back() == '\n')) command.pop_back();
+    // Layout changes at reboot, but a remote may have saved a new speed.
+    // Neither a flash operation nor UART belongs in the NimBLE host task.
+    if (command == "CFG") {
+        return Notify(connection, config_prefix + std::to_string(one_g_servo::ActiveCarSpeed()))
+            ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
     const bool stop = command == "S";
     if (stop) {
         if (stop_pending.exchange(true)) return 0;
@@ -64,7 +76,7 @@ int Access(uint16_t connection, uint16_t, ble_gatt_access_ctxt* ctx, void*) {
     Application::GetInstance().Schedule([connection, command = std::move(command), epoch, received, stop] {
         if (epoch == generation) {
             auto reply = stop || esp_timer_get_time() - received < 200000
-                ? one_g_control::Execute(command) : "ERR EXPIRED";
+                ? one_g_control::Execute(command, {.send_before_us = received + 200000}) : "ERR EXPIRED";
             if (epoch == generation) Notify(connection, std::move(reply));
         }
         (stop ? stop_pending : pending) = false;
@@ -100,6 +112,7 @@ int GapEvent(ble_gap_event* event, void*) {
             // Access remains locked until an authenticated ENC_CHANGE event.
             const int result = ble_gap_security_initiate(event->connect.conn_handle);
             if (result && result != BLE_HS_EALREADY) {
+                ESP_LOGW(kTag, "Pairing could not start (%d)", result);
                 ble_gap_terminate(event->connect.conn_handle, BLE_ERR_AUTH_FAIL);
             }
             break;
@@ -109,8 +122,10 @@ int GapEvent(ble_gap_event* event, void*) {
             io.action = BLE_SM_IOACT_DISP;
             io.passkey = passkey;
             if (event->passkey.params.action != BLE_SM_IOACT_DISP ||
-                ble_sm_inject_io(event->passkey.conn_handle, &io))
+                ble_sm_inject_io(event->passkey.conn_handle, &io)) {
+                ESP_LOGW(kTag, "Pairing input unavailable (action %u)", event->passkey.params.action);
                 ble_gap_terminate(event->passkey.conn_handle, BLE_ERR_AUTH_FAIL);
+            }
             break;
         }
         case BLE_GAP_EVENT_ENC_CHANGE: {
@@ -118,10 +133,14 @@ int GapEvent(ble_gap_event* event, void*) {
             authenticated = !event->enc_change.status &&
                 !ble_gap_conn_find(event->enc_change.conn_handle, &desc) &&
                 desc.sec_state.encrypted && desc.sec_state.authenticated && desc.sec_state.key_size == 16;
-            if (!authenticated) ble_gap_terminate(event->enc_change.conn_handle, BLE_ERR_AUTH_FAIL);
+            if (!authenticated) {
+                ESP_LOGW(kTag, "Pairing authentication failed (%d)", event->enc_change.status);
+                ble_gap_terminate(event->enc_change.conn_handle, BLE_ERR_AUTH_FAIL);
+            }
             break;
         }
         case BLE_GAP_EVENT_DISCONNECT:
+            if (!authenticated) ESP_LOGW(kTag, "Disconnected before authentication (%d)", event->disconnect.reason);
             ++generation;
             if (authenticated) Application::GetInstance().Schedule(one_g_servo::StopDriveIfConfigured);
             authenticated = false;
@@ -188,6 +207,12 @@ void one_g_control::StartBluetooth() {
     ble_hs_cfg.sm_bonding = 0;
     ble_hs_cfg.sm_mitm = 1;
     ble_hs_cfg.sm_sc = 1;
+    // IDF 5.5 checks store capacity on incoming pairing even with runtime
+    // bonding off. Without read callbacks it returns ENOTSUP before passkey
+    // entry. NVS persistence stays disabled, so this store is RAM only.
+    ble_store_config_init();
+    config_prefix = Execute("CFG");
+    config_prefix.resize(config_prefix.rfind(' ') + 1);
     ble_svc_gap_init();
     ble_svc_gatt_init();
     uint8_t mac[6]{};

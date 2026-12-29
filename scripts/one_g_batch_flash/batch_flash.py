@@ -8,13 +8,14 @@ import os
 from pathlib import Path
 from queue import Empty, SimpleQueue
 import subprocess
+import sys
 import tempfile
 from threading import Thread
 import time
 import tkinter as tk
 from tkinter import filedialog, font, messagebox, ttk
 
-from flash_core import APP_ELF_SHA256_OFFSET, FLASH_LAYOUT, Device, Firmware, run_flash, scan_devices
+from flash_core import FLASH_LAYOUT, Device, Firmware, flash_worker, run_flash, scan_devices
 
 TOOL_DIR = Path(__file__).resolve().parent
 REPO_DIR = TOOL_DIR.parent.parent
@@ -24,20 +25,24 @@ PASSED = "校验通过"
 HOTPLUG_SETTLE_SECONDS = 0.75
 
 
+def firmware_hint(firmware, bundled=False):
+    if firmware.app_only:
+        mode = f"OTA 应用更新 {firmware.version}"
+        note = "保留设置和表情，仅适用于已有兼容固件的设备"
+    else:
+        mode = ("已内置完整固件 " if bundled else "完整固件烧录 ") + firmware.version
+        note = "将写入资源分区，请先备份自制表情"
+    return f"{mode} · 运行标识 {firmware.app_id} · {note}"
+
+
 def startup_firmware_hint(source):
-    """Show the identity of an included build before the first USB operation."""
-    if source != TOOL_DIR / "build" / "xiaozhi.bin":
-        return "可直接选择编译目录中的 xiaozhi.bin 或 xiaozhi.elf。"
+    """Show the selected image and write scope before any USB operation."""
+    bundled = source == TOOL_DIR / "build" / "xiaozhi.bin"
     try:
         firmware = Firmware.load(source)
-        if firmware.app_only:
-            return "当前只有应用 BIN。空白板请使用完整烧录包。"
-        with source.open("rb") as stream:
-            stream.seek(APP_ELF_SHA256_OFFSET)
-            build_id = stream.read(4).hex()
-        return f"已内置完整固件 {firmware.version} · 运行标识 {build_id} · 直接选中设备，点击「烧录所选」"
+        return firmware_hint(firmware, bundled)
     except (OSError, ValueError, TypeError, KeyError) as error:
-        return f"内置固件检查失败，请重新解压完整包。{error}"
+        return f"固件检查失败，请重新选择。{error}"
 
 
 @dataclass
@@ -58,7 +63,7 @@ class BatchWindow:
         self.parallel = tk.StringVar(value="4")
         self.baud = tk.StringVar(value="460800")
         self.image = tk.StringVar(value=startup_firmware_hint(source))
-        self.source.trace_add("write", lambda *_: self.image.set("开始烧录前检查固件和分区布局。"))
+        self.source.trace_add("write", lambda *_: self.image.set("输入路径后按回车，核对烧录模式和运行标识。"))
         self.summary = tk.StringVar(value="选中已连接设备即可烧录。批量插入时可开启自动烧录。")
         self.selected_result = ""
         self.devices = {}
@@ -80,12 +85,14 @@ class BatchWindow:
         folder.pack(fill="x")
         ttk.Label(folder, text="固件路径").pack(side="left")
         self.entry = ttk.Entry(folder, textvariable=self.source)
+        self.entry.bind("<Return>", lambda _: self.preview_firmware())
+        self.entry.bind("<FocusOut>", lambda _: self.preview_firmware())
         self.entry.pack(side="left", fill="x", expand=True, padx=8)
         self.browse = ttk.Button(folder, text="选择文件", command=self.choose_file)
         self.browse.pack(side="left")
         self.browse_dir = ttk.Button(folder, text="选择目录", command=self.choose_directory)
         self.browse_dir.pack(side="left", padx=(6, 0))
-        ttk.Label(panel, textvariable=self.image).pack(anchor="w", pady=(8, 12))
+        ttk.Label(panel, textvariable=self.image, wraplength=730).pack(anchor="w", pady=(8, 12))
 
         options = ttk.Frame(panel)
         options.pack(fill="x")
@@ -168,6 +175,10 @@ class BatchWindow:
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.poll_id = root.after_idle(self.tick)
 
+    def preview_firmware(self):
+        if not self.staging:
+            self.image.set(startup_firmware_hint(Path(self.source.get())))
+
     def choose_file(self):
         source = Path(self.source.get()).expanduser()
         chosen = filedialog.askopenfilename(
@@ -177,6 +188,7 @@ class BatchWindow:
         )
         if chosen:
             self.source.set(chosen)
+            self.preview_firmware()
 
     def choose_directory(self):
         source = Path(self.source.get()).expanduser()
@@ -185,6 +197,7 @@ class BatchWindow:
         )
         if chosen:
             self.source.set(chosen)
+            self.preview_firmware()
 
     def toggle(self):
         if self.accepting:
@@ -223,8 +236,7 @@ class BatchWindow:
         self.firmware, self.limit, self.speed = firmware, limit, baud
         self.staging, self.batch_dir = staging, batch_dir
         self.jobs.clear()
-        mode = "OTA 应用更新" if firmware.app_only else "完整固件烧录"
-        self.image.set(f"{mode}   固件 {firmware.version}   SHA-256 {firmware.sha256[:16]}…")
+        self.image.set(firmware_hint(firmware))
         self.toggle_button.configure(state="disabled")
         self.log_button.configure(state="normal")
         for widget in (self.entry, self.browse, self.browse_dir, self.slots, self.rate):
@@ -431,6 +443,7 @@ def main():
             firmware = Firmware.load(args.firmware)
         except (OSError, ValueError, KeyError, TypeError) as error:
             parser.exit(1, f"固件检查失败：{error}\n")
+        print(firmware_hint(firmware, args.firmware == bundled))
         print(f"{firmware.version}    SHA-256 {firmware.sha256}")
         for segment in firmware.segments:
             address = "设备备用 OTA 槽" if segment.offset is None else f"{segment.offset:#08x}"
@@ -442,4 +455,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if getattr(sys, "frozen", False) and sys.argv[1:2] == ["--flash-worker"]:
+        # A single-file Linux build launches itself instead of a host interpreter.
+        sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
+        sys.stderr.reconfigure(encoding="utf-8", line_buffering=True)
+        flash_worker(sys.argv[2:])
+    else:
+        main()

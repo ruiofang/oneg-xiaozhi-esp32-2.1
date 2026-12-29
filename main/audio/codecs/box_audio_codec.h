@@ -6,6 +6,9 @@
 #include <esp_codec_dev.h>
 #include <esp_codec_dev_defaults.h>
 #include <mutex>
+#if defined(CONFIG_BOARD_TYPE_ONE_G_S3CAM_4G_V2_1)
+#include "boards/one-g-s3cam-4g-v2.1/one_g_fixed_i2s.h"
+#endif
 
 
 class BoxAudioCodec : public AudioCodec {
@@ -13,6 +16,9 @@ protected:
     int microphone_channels_ = 1;
 
 private:
+#if defined(CONFIG_BOARD_TYPE_ONE_G_S3CAM_4G_V2_1)
+    one_g::FixedI2s fixed_i2s_;
+#endif
     const audio_codec_data_if_t* data_if_ = nullptr;
     const audio_codec_ctrl_if_t* out_ctrl_if_ = nullptr;
     const audio_codec_if_t* out_codec_if_ = nullptr;

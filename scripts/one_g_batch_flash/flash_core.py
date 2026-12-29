@@ -65,6 +65,7 @@ class Firmware:
     sha256: str
     flash_args: tuple[str, ...]
     app_only: bool = False
+    app_id: str = ""
 
     @property
     def source(self):
@@ -104,7 +105,7 @@ class Firmware:
             validate_image(data, label)
             return cls(
                 selected_app.parent, (Segment(None, selected_app, len(data), label),),
-                version, hashlib.sha256(data).hexdigest(), (), app_only=True,
+                version, hashlib.sha256(data).hexdigest(), (), app_only=True, app_id=app_id(data),
             )
 
         if manifest_path.is_file():
@@ -156,12 +157,13 @@ class Firmware:
                 raise ValueError("Bootloader 的 Flash 参数与 ONE-G V2.1 的 16 MB 配置不匹配。")
             if name == "app":
                 version = app_version(data)
+                build_id = app_id(data)
                 if selected_elf is not None:
                     validate_elf_match(selected_elf, data)
         return cls(directory, tuple(segments), version, digest.hexdigest(), (
             "--flash_mode", settings["flash_mode"], "--flash_freq", settings["flash_freq"],
             "--flash_size", settings["flash_size"],
-        ))
+        ), app_id=build_id)
 
     def snapshot(self, destination):
         destination = Path(destination)
@@ -179,6 +181,11 @@ class Firmware:
         if (staged.sha256, staged.flash_args) != (self.sha256, self.flash_args):
             raise ValueError("固件在复制时发生变化，请等编译完成后重新选择。")
         return staged
+
+
+def app_id(data):
+    """Read from the validated image, using the same ELF prefix as the firmware page."""
+    return data[APP_ELF_SHA256_OFFSET:APP_ELF_SHA256_OFFSET + 4].hex()
 
 
 def app_version(data):
@@ -466,10 +473,11 @@ def run_flash(firmware, device, baud, logfile, report, timeout_s=480):
         if python.name.lower() == "pythonw.exe":
             python = python.with_name("python.exe")
         creationflags = subprocess.CREATE_NO_WINDOW
-    command = [
-        str(python), "-X", "utf8", "-u", str(Path(__file__).resolve()), str(firmware.source),
-        device.serial, device.port, str(baud),
-    ]
+    if getattr(sys, "frozen", False) and sys.platform == "linux":
+        command = [str(python), "--flash-worker"]
+    else:
+        command = [str(python), "-X", "utf8", "-u", str(Path(__file__).resolve())]
+    command.extend([str(firmware.source), device.serial, device.port, str(baud)])
     verified = 0
     done_bytes = 0
     total = sum(segment.size for segment in firmware.segments)
@@ -529,10 +537,14 @@ def run_flash(firmware, device, baud, logfile, report, timeout_s=480):
     return error
 
 
-if __name__ == "__main__":
+def flash_worker(args):
     try:
-        source, usb_serial, port, baud_arg = sys.argv[1:]
+        source, usb_serial, port, baud_arg = args
         flash_usb(Firmware.load(source), Device(usb_serial, port), int(baud_arg))
     except Exception as exc:
         print(f"错误：{exc}", file=sys.stderr)
         sys.exit(1)
+
+
+if __name__ == "__main__":
+    flash_worker(sys.argv[1:])

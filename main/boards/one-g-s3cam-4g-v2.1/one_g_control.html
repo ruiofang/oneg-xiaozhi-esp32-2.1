@@ -56,6 +56,9 @@ output{font-size:15px;font-weight:650;color:var(--teal);font-variant-numeric:tab
 #disconnect{width:100%;font-size:14px;color:var(--muted)}
 #toys{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:12px}
 #connect,#pair{width:100%;margin-top:10px}
+#pair-panel ol{padding-left:1.5em;margin:12px 0 4px;font-size:15px}
+#pair-panel li+li{margin-top:7px}
+#bt-tip{overflow-wrap:anywhere;margin:12px 0 0}
 #roles{font-size:13px;color:var(--muted)}
 article .row{margin-top:10px}
 article h2 span{font-size:13px;color:var(--muted);font-weight:500;margin-left:8px}
@@ -98,7 +101,11 @@ article h2 span{font-size:13px;color:var(--muted);font-weight:500;margin-left:8p
   </form>
   <div id="pair-panel" hidden>
     <h2>蓝牙 BLE 串口遥控</h2>
-    <p>选择名称以 ONE-G- 开头的设备，按系统提示输入六位控制码。</p>
+    <ol>
+      <li>主控选「蓝牙 BLE 串口」并保存重启。手机或电脑打开蓝牙，先断开其他客户端。</li>
+      <li>点下方按钮，选择 <strong>ONE-G-xxxx</strong>。请从网页发起连接，系统设置里无需手动连接。</li>
+      <li>在系统配对框输入六位控制码。初始码为 <strong>123456</strong>，改过请用新码。旧版无默认码时请先在热点设置。</li>
+    </ol>
     <button id="pair" class="primary">选择蓝牙设备</button>
     <p id="bt-tip"></p>
   </div>
@@ -112,8 +119,8 @@ article h2 span{font-size:13px;color:var(--muted);font-weight:500;margin-left:8p
     <div>
       <div class="row"><h2 id="drive-type"></h2><output for="speed" id="speed-label"></output></div>
       <div id="roles"></div>
-      <input id="speed" type="range" min="1" max="100" aria-label="本次行驶速度">
-      <p>按住行驶，松开停车。先架空试转。</p>
+      <input id="speed" type="range" min="1" max="100" value="50" aria-label="小车速度，停车后自动保存">
+      <p><span id="speed-save" role="status">停车后自动保存。</span>请先架空，松手即停。</p>
     </div>
     <div id="pad">
       <button data-dir="FL"><b class="arrow" style="--turn:-45deg" aria-hidden="true">↖</b>左前</button><button data-dir="F"><b class="arrow" style="--turn:0deg" aria-hidden="true">↑</b>前进</button><button data-dir="FR"><b class="arrow" style="--turn:45deg" aria-hidden="true">↗</b>右前</button>
@@ -141,7 +148,7 @@ const prefix = '6e40000', suffix = '-b5a3-f393-e0a9-e50e24dcca9e';
 const serviceId = prefix+'1'+suffix;
 // The device only serves this page over LAN HTTP. The standalone copy is a BLE client.
 const ble = location.protocol!=='http:' || ['localhost','127.0.0.1','[::1]'].includes(location.hostname);
-let key = '', arm = '', device, rx, waiting, hold, busy = false, stopping = false;
+let key = '', arm = '', device, rx, tx, waiting, cancelSetup, hold, busy = false, stopping = false;
 const decoder = new TextDecoder(), encoder = new TextEncoder();
 function status(text, error=false) {
   if ($('status').textContent !== text) $('status').textContent = text;
@@ -149,21 +156,38 @@ function status(text, error=false) {
 }
 $('auth').hidden=ble;
 $('pair-panel').hidden=!ble;
-$('pair').disabled=!isSecureContext || !navigator.bluetooth;
-$('bt-tip').textContent=$('pair').disabled ?
-  '当前页面不支持蓝牙。请在支持 Web Bluetooth 的浏览器中通过 HTTPS 或本机 localhost 打开此文件，也可以用通用 BLE 串口应用。' :
-  '请打开手机蓝牙。若连接被占用，请先断开其他客户端。';
-status(ble?'等待蓝牙连接':'设备地址 '+location.host);
+// Optional local transport, served only by the Ubuntu helper on loopback.
+const ubuntu=location.hostname==='127.0.0.1' && window.oneGUbuntu;
+const hasBluetooth=!!ubuntu || (isSecureContext && typeof navigator.bluetooth?.requestDevice==='function');
+$('pair').disabled=!hasBluetooth;
+if(!ble) status('设备地址 '+location.host);
+else if(ubuntu) ubuntu.setup(status);
+else if(!hasBluetooth) {
+  status(isSecureContext?'当前浏览器未启用网页蓝牙':'网页蓝牙需要安全页面',true);
+  const linux=/Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
+  $('bt-tip').textContent=(linux?'Ubuntu 可运行工具包里的 ONE-G-BLE，再从本机页面连接。':'')+
+    '请用支持 Web Bluetooth 的浏览器打开 HTTPS 控制页，例如安卓 Chrome。也可以使用通用 BLE 串口应用。';
+} else {
+  status('请在本页选择蓝牙设备');
+  $('bt-tip').textContent='连接成功后自动读取通道配置。已启用小车模式时直接进入驾驶页。';
+  const available=ok=>{
+    if(!busy && !device && !ok) status('本机蓝牙不可用，请打开蓝牙并检查浏览器权限',true);
+  };
+  navigator.bluetooth.getAvailability?.().then(available).catch(()=>{});
+  navigator.bluetooth.addEventListener?.('availabilitychanged',e=>{
+    if(e.value && !busy && !device) status('请在本页选择蓝牙设备');
+    else available(e.value);
+  });
+}
 const messages={'ERR PIN':'控制码不正确','ERR WAIT':'尝试次数过多，请等待 30 秒','ERR LOGIN':'会话已失效，请重新连接',
- 'ERR ARG':'通道用途或参数不匹配，请检查配置与角度限位','ERR BOARD':'扩展板未确认，请检查接线和固件',
+ 'ERR SAVE':'主控写入失败','ERR ARG':'通道用途或参数不匹配，请检查配置与角度限位','ERR BOARD':'扩展板未确认，请检查接线和固件',
  'ERR EXPIRED':'行驶指令已过期','ERR BUSY':'主控忙','ERR TIMEOUT':'主控处理超时'};
-async function post(path,body,headers,timeout=1500) {
-  const c = new AbortController();
+async function post(path,body,headers,timeout=1500,c=new AbortController()) {
   const timer = setTimeout(()=>c.abort(),timeout);
   try {
     const r=await fetch(path,{method:'POST',body,headers,cache:'no-store',signal:c.signal,keepalive:body==='S'});
     const text=await r.text();
-    if(text==='ERR LOGIN') offline();
+    if(text==='ERR LOGIN' && headers['X-ONE-G-Key']===key) offline();
     if(!r.ok || text.startsWith('ERR')) throw Error(messages[text]||'设备拒绝指令');
     return text;
   } catch(e) {
@@ -173,66 +197,159 @@ async function post(path,body,headers,timeout=1500) {
   } finally {clearTimeout(timer)}
 }
 function notify(event) {
+  if(event.target!==tx || !waiting) return;
   const text=decoder.decode(event.target.value).trim();
-  if(!waiting) return;
   const job=waiting;
-  if(!text.startsWith('ERR') && !text.startsWith(job.expected)) return;
-  waiting=null;
-  clearTimeout(job.timer);
-  if(text.startsWith('ERR')) job.reject(Error(messages[text]||text)); else job.resolve(text);
+  if(!text.startsWith('ERR') && !(job.expected.endsWith(' ') ? text.startsWith(job.expected) : text===job.expected)) return;
+  if(text.startsWith('ERR')) job.fail(Error(messages[text]||text));
+  else { job.reply=text;job.finish() }
 }
 function bluetoothCommand(cmd, timeout) {
   if(!rx || waiting) return Promise.reject(Error('蓝牙连接忙或已断开'));
   return new Promise((resolve,reject)=>{
     const op=cmd.split(' ')[0];
-    const job={resolve,reject,expected:op==='CFG'?'CFG ':op==='I'?'I ':'OK '+op};
-    function fail() {
+    const job={expected:op==='CFG'?'CFG ':op==='I'?'I ':op==='SPEED'?'OK '+cmd:'OK '+op};
+    job.fail=error=>{
       if(waiting!==job) return;
       waiting=null;
       clearTimeout(job.timer);
-      reject(Error('未收到蓝牙确认'));
-    }
-    job.timer=setTimeout(fail,timeout);
+      reject(error);
+    };
+    // With fast firmware a notification may precede the ATT write response.
+    // Do not start the next write until the browser has completed both.
+    job.finish=()=>{
+      if(waiting!==job || !job.written || !job.reply) return;
+      waiting=null;
+      clearTimeout(job.timer);
+      resolve(job.reply);
+    };
+    job.timer=setTimeout(()=>job.fail(Error('未收到蓝牙确认')),timeout);
     waiting=job;
-    rx.writeValueWithResponse(encoder.encode(cmd)).catch(fail);
+    try {
+      const write=rx.writeValueWithResponse || rx.writeValue;
+      if(!write) throw Error('当前浏览器不支持带确认的蓝牙写入');
+      write.call(rx,encoder.encode(cmd)).then(()=>{job.written=true;job.finish()},job.fail);
+    } catch(e) {job.fail(e)}
   });
 }
 function send(cmd,timeout=1300) {
+  if(ubuntu) return ubuntu.send(cmd,timeout);
   return ble?bluetoothCommand(cmd,timeout):
     post('/command',cmd,{'X-ONE-G-Key':key,'X-Drive':arm},timeout);
 }
+function releaseHold() {
+  const active=hold;
+  hold=null;
+  if(active) {
+    clearTimeout(active.timer);
+    active.button.classList.remove('held');
+    active.pending?.forEach(job=>job.abort());
+  }
+  return active;
+}
 function offline() {
-  if(hold) {clearTimeout(hold.timer);hold.button.classList.remove('held');hold=null}
-  if(waiting) {clearTimeout(waiting.timer);waiting.reject(Error('蓝牙已断开'));waiting=null}
-  if(device) device.removeEventListener('gattserverdisconnected',offline);
-  if(device?.gatt.connected) device.gatt.disconnect();
-  device=rx=null;
+  releaseHold();
+  clearTimeout(speedTimer);
+  speedSession++;
+  proposedSpeed=null;
+  if(ubuntu) ubuntu.disconnect();
+  cancelSetup?.();
+  waiting?.fail(Error('蓝牙已断开'));
+  tx?.removeEventListener('characteristicvaluechanged',notify);
+  if(device && !ubuntu) device.removeEventListener('gattserverdisconnected',offline);
+  if(device?.gatt?.connected) device.gatt.disconnect();
+  device=rx=tx=null;
   key=arm='';
   $('link').className='';$('link').textContent='未连接';
   $('login').hidden=false;main.hidden=true;
   status('连接已断开，请重新连接');
 }
+async function pairAndRead() {
+  status('请选择 ONE-G-xxxx');
+  let selected;
+  try {
+    selected=await navigator.bluetooth.requestDevice({
+      filters:[{services:[serviceId]},{namePrefix:'ONE-G-'}],optionalServices:[serviceId]
+    });
+  } catch(e) {
+    if(e.name==='NotFoundError') throw Error('未选中设备，请确认主控已切到蓝牙模式且没有其他客户端占用');
+    throw Error('无法打开蓝牙选择器，请检查蓝牙和浏览器权限（'+e.name+'）');
+  }
+  if(!selected?.gatt) throw Error('此设备不支持 BLE 连接');
+  device=selected;
+  device.addEventListener('gattserverdisconnected',offline);
+  let timer, phase='连接设备';
+  const interrupted=new Promise((_,reject)=>{
+    cancelSetup=()=>reject(Error('配对时连接断开，请检查主控固件和六位控制码'));
+    timer=setTimeout(()=>reject(Error('连接超时，请检查系统配对提示和其他已连接的客户端')),30000);
+  });
+  const current=cancelSetup;
+  function check(){
+    if(cancelSetup!==current || device!==selected || !selected.gatt.connected) throw Error('蓝牙连接已断开');
+  }
+  async function afterPairing(op) {
+    // Encrypted discovery / CCCD writes can fail while the OS passkey
+    // dialog is open. Only retry setup and the read-only CFG, never actions.
+    for(;;) {
+      check();
+      try {return await op()}
+      catch(e) {
+        check();
+        if(!['NetworkError','InvalidStateError'].includes(e.name) &&
+           !/authenticat|encrypt|in progress/i.test(e.message)) throw e;
+        status(phase+' · 请在系统配对框输入六位控制码');
+        await new Promise(resolve=>setTimeout(resolve,600));
+      }
+    }
+  }
+  async function setup(){
+    status('正在连接 '+(selected.name||'ONE-G')+'，请留意系统配对框');
+    const server=await selected.gatt.connect();
+    if(device!==selected && server.connected) server.disconnect();
+    check();
+    phase='查找蓝牙串口';
+    status(phase+' · 如有配对提示，请输入六位控制码');
+    const service=await afterPairing(()=>server.getPrimaryService(serviceId));
+    const notifyChar=await afterPairing(()=>service.getCharacteristic(prefix+'3'+suffix));
+    const writeChar=await afterPairing(()=>service.getCharacteristic(prefix+'2'+suffix));
+    check();
+    tx=notifyChar;rx=writeChar;
+    tx.addEventListener('characteristicvaluechanged',notify);
+    phase='订阅设备回执';
+    status(phase+' · 请完成系统配对');
+    await afterPairing(()=>tx.startNotifications());
+    check();
+    phase='读取通道配置';
+    status(phase+'…');
+    return afterPairing(()=>bluetoothCommand('CFG',5000));
+  }
+  try {return await Promise.race([setup(),interrupted])}
+  catch(e) {
+    const hint=e.name==='NotFoundError'?'未找到 ONE-G 蓝牙串口，请核对所选设备':
+      e.name==='Error'?e.message:'请检查配对提示、控制码和主控固件（'+e.name+'）';
+    throw Error(phase+'失败 · '+hint);
+  } finally {
+    clearTimeout(timer);
+    cancelSetup=null;
+  }
+}
 async function connect() {
-  if(busy) return;
+  if(busy || (ble && !hasBluetooth)) return;
   busy=true;
   for(const el of document.querySelectorAll('#login button')) el.disabled=true;
   try {
+    let config;
     if(ble) {
-      status('等待选择设备和配对…');
-      device=await navigator.bluetooth.requestDevice({filters:[{services:[serviceId]}]});
-      device.addEventListener('gattserverdisconnected',offline);
-      const server=await device.gatt.connect();
-      const service=await server.getPrimaryService(serviceId);
-      const tx=await service.getCharacteristic(prefix+'3'+suffix);
-      rx=await service.getCharacteristic(prefix+'2'+suffix);
-      tx.addEventListener('characteristicvaluechanged',notify);
-      await tx.startNotifications();
+      if(ubuntu) {
+        device=await ubuntu.connect(status,offline);
+        config=device.config;
+      } else config=await pairAndRead();
     } else {
       key=await post('/session','',{'X-ONE-G-Pin':$('pin').value});
       if(!/^[a-f0-9]{32}$/.test(key)) throw Error('请使用设备的局域网地址');
       $('pin').value='';
+      config=await send('CFG',1500);
     }
-    const config=await send('CFG',ble?15000:1500);
     const parsed=/^CFG ([PLRVBI]{4}) (\d{1,3})$/.exec(config);
     if(!parsed) throw Error('设备配置无效');
     render(parsed[1],Number(parsed[2]));
@@ -243,8 +360,9 @@ async function connect() {
     offline();status(e.message||'连接失败，请重新连接',true);
   } finally {
     busy=false;
-    $('pair').disabled=!isSecureContext || !navigator.bluetooth;
+    $('pair').disabled=!hasBluetooth;
     $('connect').disabled=false;
+    if(ubuntu) ubuntu.ready();
   }
 }
 $('auth').onsubmit=e=>{e.preventDefault();connect()};
@@ -262,18 +380,54 @@ async function operation(cmd,title) {
 async function stop(force=false, reason='') {
   if((!force && !hold) || stopping || main.hidden) return;
   stopping=true;
-  const active=hold;
-  hold=null;
-  if(active) {clearTimeout(active.timer);active.button.classList.remove('held')}
+  const active=releaseHold();
   status('正在停车…');
   arm='';
   try {
     // Let the current GATT write finish, never queue more movement behind it.
     if(ble && active?.sending) await active.sending.catch(()=>{});
     if(await send('S',900)!=='OK S') throw Error('stop');
+    if(proposedSpeed!==null) scheduleSave(150);
     status(reason ? reason+' · 已确认停车，请重新按住' : '扩展板已确认停车指令',!!reason);
   } catch(e) {status((reason ? reason+' · ' : '')+'停车未确认，请检查车辆和供电（'+e.message+'）',true)}
   finally {stopping=false}
+}
+// Renew from the press clock, not from the last HTTP response. A second
+// request is allowed only if the previous reply is still outstanding.
+function driveLan(active,getCommand) {
+  const period=140, limit=350;
+  const pending=active.pending=new Map();
+  let last=0, issued=0, confirmed=0;
+  async function tick() {
+    active.timer=null;
+    if(hold!==active) return;
+    if(document.hidden) return stop();
+    if(pending.size>=2) return;
+    const now=performance.now();
+    if(issued && now-last>=limit) return stop(false,'网页暂停过久');
+    const seq=++issued, cmd=getCommand(), controller=new AbortController();
+    last=now;
+    pending.set(seq,controller);
+    active.timer=setTimeout(tick,period);
+    try {
+      const reply=await post('/command',cmd,{
+        'X-ONE-G-Key':key,'X-Drive':arm,'X-Drive-Seq':String(seq)
+      },limit,controller);
+      if(hold!==active || seq<=confirmed) return;
+      if(reply!=='OK '+cmd[0]) throw Error('未确认');
+      confirmed=seq;
+      status('已下发 '+active.button.textContent+' · 松开停车');
+    } catch(e) {
+      // Only a newer board-confirmed command can supersede a missing ACK.
+      if(hold===active && seq>confirmed) await stop(false,e.message);
+    } finally {
+      pending.delete(seq);
+      if(hold===active && active.timer===null) {
+        active.timer=setTimeout(tick,Math.max(0,period-(performance.now()-last)));
+      }
+    }
+  }
+  tick();
 }
 function bind(button,getCommand) {
   button.classList.add('hold');
@@ -287,29 +441,26 @@ function bind(button,getCommand) {
     }
     const active=hold={button,pointer:e.pointerId};
     button.classList.add('held');
-    async function step() {
+    async function stepBle() {
       if(hold!==active) return;
       try {
         const cmd=getCommand();
-        const started=performance.now();
         active.sending=send(cmd,350);
         const reply=await active.sending;
         if(hold!==active) return;
         if(reply!=='OK '+cmd[0]) throw Error('未确认');
         status('已下发 '+button.textContent+' · 松开停车');
-        // One request in flight. Include the round trip in the renewal period.
-        active.timer=setTimeout(step,ble?120:Math.max(0,140-(performance.now()-started)));
+        active.timer=setTimeout(stepBle,120);
       } catch(e) {if(active===hold) await stop(false,e.message)}
     }
-    if(!ble) {
-      try {
-        const token=await send('ARM',350);
-        if(hold!==active) return;
-        if(!/^\d+$/.test(token)) throw Error('未确认');
-        arm=token;
-      } catch(e) {if(active===hold) await stop(false,'启动授权失败 · '+e.message);return}
-    }
-    await step();
+    if(ble) return stepBle();
+    try {
+      const token=await send('ARM',350);
+      if(hold!==active) return;
+      if(!/^\d+$/.test(token)) throw Error('未确认');
+      arm=token;
+      driveLan(active,getCommand);
+    } catch(e) {if(active===hold) await stop(false,'启动授权失败 · '+e.message)}
   }
   button.onpointerdown=begin;
   const owns=e=>hold?.button===button && hold.pointer===e.pointerId;
@@ -338,7 +489,40 @@ $('disconnect').onclick=async()=>{
   }
   offline();
 };
+let speedSession=0, savedSpeed=0, proposedSpeed=null, speedTimer;
+const speedNote=$('speed-save');
 $('speed').oninput=()=>{$('speed-label').textContent=$('speed').value+'%'};
+function scheduleSave(delay) {
+  clearTimeout(speedTimer);
+  speedTimer=setTimeout(storeSpeed,delay);
+}
+$('speed').onchange=()=>{
+  proposedSpeed=$('speed').valueAsNumber;
+  speedNote.textContent='等待保存速度。';
+  scheduleSave(400);
+};
+async function storeSpeed() {
+  if(proposedSpeed===null || main.hidden || hold || stopping) return;
+  if(busy) return scheduleSave(300);
+  const speed=proposedSpeed, session=speedSession;
+  proposedSpeed=null;
+  if(speed===savedSpeed) {
+    speedNote.textContent='已保存 '+speed+'%。';
+    return;
+  }
+  busy=true;
+  speedNote.textContent='正在保存速度…';
+  try {
+    if(await send('SPEED '+speed,1800)!=='OK SPEED '+speed) throw Error('回复不匹配');
+    if(session!==speedSession) return;
+    savedSpeed=speed;
+    if(proposedSpeed===null) speedNote.textContent='已保存 '+speed+'%。';
+  } catch(e) {
+    if(session!==speedSession) return;
+    savedSpeed=null;
+    if(proposedSpeed===null) speedNote.textContent='速度未保存，请重试。';
+  } finally {busy=false}
+}
 for(const b of document.querySelectorAll('[data-dir]')) bind(b,()=> 'D '+b.dataset.dir+' '+$('speed').value);
 for(const b of document.querySelectorAll('[data-motion]')) b.onclick=()=>operation('M '+b.dataset.motion,b.textContent);
 function selectView(driving) {
@@ -359,7 +543,9 @@ function render(modes,speed) {
   $('drive-type').textContent=left.length===2?'四轮差速':'两轮差速';
   $('roles').textContent='左轮 '+left.join('、')+'　右轮 '+right.join('、');
   selectView(!!speed);
-  $('speed').value=speed || 25;
+  savedSpeed=speed;
+  $('speed').value=speed || 50;
+  speedNote.textContent='停车后自动保存。';
   $('speed').oninput();
   $('doll').hidden=!modes.includes('P');
   $('channels').replaceChildren();
@@ -457,7 +643,7 @@ function render(modes,speed) {
     }else if(mode==='I'){
       button('读取电平',()=> 'I '+ch);
     }else{
-      const speed=range('转速','%',15,1);
+      const speed=range('转速','%',50,1);
       bind(button('反转'),()=> 'V '+ch+' -'+speed.value);
       button('停车').onclick=()=>stop(true);
       bind(button('正转'),()=> 'V '+ch+' '+speed.value);

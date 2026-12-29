@@ -4,9 +4,11 @@
 #include "application.h"
 #include "board.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <charconv>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <esp_wifi.h>
@@ -19,6 +21,7 @@
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
+#include <lwip/sockets.h>
 #include <wifi_station.h>
 
 namespace {
@@ -32,13 +35,24 @@ int64_t expires = 0;
 int failures = 0;
 int64_t retry_after = 0;
 uint32_t drive_id = 0;
+uint32_t drive_seq = 0;
 int64_t drive_deadline = 0;
 
 esp_err_t Send(httpd_req_t* req, const char* body, const char* status = "200 OK") {
-    httpd_resp_set_status(req, status);
-    httpd_resp_set_type(req, "text/plain; charset=utf-8");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    return httpd_resp_sendstr(req, body);
+    // HTTPD normally writes the status, each header fragment and the body
+    // separately. Keep the short control response together on the wire.
+    char packet[192];
+    int size = snprintf(packet, sizeof(packet),
+        "HTTP/1.1 %s\r\nContent-Type: text/plain; charset=utf-8\r\n"
+        "Cache-Control: no-store\r\nContent-Length: %u\r\n\r\n%s",
+        status, static_cast<unsigned>(strlen(body)), body);
+    if (size <= 0 || size >= static_cast<int>(sizeof(packet))) return ESP_FAIL;
+    for (int sent = 0; sent < size;) {
+        const int n = httpd_send(req, packet + sent, size - sent);
+        if (n <= 0) return ESP_FAIL;
+        sent += n;
+    }
+    return ESP_OK;
 }
 
 esp_err_t Page(httpd_req_t* req) {
@@ -73,8 +87,8 @@ esp_err_t Login(httpd_req_t* req) {
     return Send(req, session);
 }
 
-// One bounded slot for the whole server. Commands use the existing application
-// thread so that MCP and local actions cannot race on the motion planner.
+// One bounded slot for non-driving actions that use the application's
+// positioning planner. Wheel commands never wait for that event loop.
 SemaphoreHandle_t done;
 bool pending = false;  // HTTP task alone consumes the completion semaphore
 std::atomic<bool> lan_running{false};
@@ -134,21 +148,54 @@ esp_err_t Command(httpd_req_t* req) {
         session[0] = '\0';
         return Send(req, "OK CLOSE");
     }
+    if (text == "CFG") {
+        // A mutex-protected settings snapshot. No motion planning or UART.
+        return Send(req, one_g_control::Execute(text).c_str());
+    }
     if (text == "ARM") {
         KeepAwake();
         drive_id = esp_random() | 1u;
+        drive_seq = 0;
         drive_deadline = now + one_g_servo::kWebDriveMs * 1000;
         return Send(req, std::to_string(drive_id).c_str());
     }
-    if (text == "S") drive_id = 0;
+    if (text == "S") {
+        drive_id = 0;  // Invalidate every in-flight renewal before touching UART.
+        return Send(req, one_g_control::Execute(text).c_str());
+    }
     if (text.starts_with("D ") || text.starts_with("V ")) {
         char token[12]{};
         if (!drive_id || now >= drive_deadline ||
             httpd_req_get_hdr_value_str(req, "X-Drive", token, sizeof(token)) != ESP_OK ||
             token != std::to_string(drive_id))
             return Send(req, "ERR EXPIRED", "409 Conflict");
+        // A slow POST may reach us after a newer speed on a second socket.
+        // Never apply it, extend the lease or invalidate the newer press.
+        // An older cached page can only use unsequenced, serial requests.
+        uint32_t seq = 0;
+        if (drive_seq || httpd_req_get_hdr_value_len(req, "X-Drive-Seq")) {
+            char value[11]{};
+            if (httpd_req_get_hdr_value_str(req, "X-Drive-Seq", value, sizeof(value)) != ESP_OK)
+                return Send(req, "ERR EXPIRED", "409 Conflict");
+            const auto end = value + strlen(value);
+            const auto parsed = std::from_chars(value, end, seq);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || seq <= drive_seq)
+                return Send(req, "ERR EXPIRED", "409 Conflict");
+        }
         KeepAwake();
-        drive_deadline = now + one_g_servo::kWebDriveMs * 1000;
+        const auto result = one_g_control::Execute(text, {
+            .send_before_us = std::min(drive_deadline, now + 200000),
+            .renewal = drive_seq != 0,
+        });
+        const auto elapsed = esp_timer_get_time() - now;
+        if (elapsed > 100000) ESP_LOGW(kTag, "Drive dispatch + UART %ld ms", long(elapsed / 1000));
+        if (result.starts_with("OK ")) {
+            drive_seq = seq;
+            drive_deadline = now + one_g_servo::kWebDriveMs * 1000;
+        } else {
+            drive_id = 0;
+        }
+        return Send(req, result.c_str());
     }
     if (pending && xSemaphoreTake(done, 0) != pdTRUE) {
         drive_id = 0;
@@ -156,7 +203,7 @@ esp_err_t Command(httpd_req_t* req) {
     }
     pending = true;
     Application::GetInstance().Schedule([command = std::string(text), now] {
-        response = command == "S" || esp_timer_get_time() - now < 200000
+        response = esp_timer_get_time() - now < 200000
             ? one_g_control::Execute(command) : "ERR EXPIRED";
         xSemaphoreGive(done);
     });
@@ -184,11 +231,17 @@ void one_g_control::StartLan() {
     if (config.bluetooth || config.pin < 100000) return;
     httpd_config_t settings = HTTPD_DEFAULT_CONFIG();
     settings.max_uri_handlers = 3;
-    settings.max_open_sockets = 3; // browser preconnect, drive and independent STOP
+    settings.max_open_sockets = 3; // two bounded renewals and independent STOP
+    settings.open_fn = [](httpd_handle_t, int fd) -> esp_err_t {
+        int yes = 1;
+        if (setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes)) < 0)
+            ESP_LOGW(kTag, "TCP_NODELAY unavailable");
+        return ESP_OK;
+    };
     settings.lru_purge_enable = true;
     settings.recv_wait_timeout = 2;
     settings.send_wait_timeout = 2;
-    settings.stack_size = 4096;
+    settings.stack_size = 6144;  // includes the timed wheel exchange, no new task
     httpd_handle_t server = nullptr;
     done = xSemaphoreCreateBinary();
     if (done && httpd_start(&server, &settings) == ESP_OK) {

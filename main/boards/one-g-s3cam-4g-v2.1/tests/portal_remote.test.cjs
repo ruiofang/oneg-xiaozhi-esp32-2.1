@@ -326,6 +326,10 @@ async function drivePortal(browser) {
         if (path === '/doll/drive') {
             const data = req.postDataJSON();
             calls.push(data);
+            if (data.action === 'speed') {
+                config.car_speed=data.speed;
+                return route.fulfill({json:{ok:true,speed:data.speed}});
+            }
             if (data.action === 'arm') await pause(armDelay);
             else if (data.action !== 'stop') {
                 assert.equal(data.token, 42);
@@ -359,7 +363,7 @@ async function drivePortal(browser) {
         assert.equal(calls.at(-1).action,'stop');
         const end = calls.length;
         await pause(190);
-        assert.equal(calls.length,end);
+        assert(calls.slice(end).every(req=>req.action==='speed'), 'no motion after stop');
     };
     await go('#drive');
     assert(await page.isVisible('#wifiForm'));
@@ -421,7 +425,10 @@ async function drivePortal(browser) {
     await page.evaluate(()=>document.querySelector('#drive-back').click());
     await released();
     assert(await page.isVisible('#doll-form'));
-    assert.equal(await page.inputValue('#car-speed'),'25');
+    assert.equal(await page.inputValue('#car-speed'),'26');
+    await page.waitForFunction(()=>document.querySelector('#drive-save').textContent.includes('已保存 26%'));
+    assert.equal(calls.filter(x=>x.action==='speed').length,1);
+    assert.equal(config.car_speed,26);
     await panel(1).locator('summary').click();
     await field(1,'stop_us').fill('1500');
     assert(!await page.isVisible('#open-drive'));
@@ -461,7 +468,7 @@ async function drivePortal(browser) {
     assert(scanPolls < 4, 'a drive link should not wait for the entire Wi-Fi scan');
     scanning = false;
     assert(await page.isVisible('#drive-pad'));
-    assert.equal(await page.inputValue('#drive-speed'),'25');
+    assert.equal(await page.inputValue('#drive-speed'),'26');
     armDelay = 150;
     await press('left');
     await released();
@@ -559,34 +566,97 @@ async function firmwareUpload(browser) {
     console.log('AP firmware form, retry and restart identity passed', received, 'bytes');
 }
 
+async function bleErrors(browser) {
+    for (const test of ['unsupported','cancel','disconnect','wrongService']) {
+        const page = await phone(browser);
+        await page.addInitScript(test => {
+            let onDisconnect;
+            const bluetooth = {
+                requestDevice() {
+                    if (test === 'cancel') throw new DOMException('Cancelled','NotFoundError');
+                    return {
+                        name:'ONE-G-024A',
+                        addEventListener(_,fn) { onDisconnect=fn; },
+                        removeEventListener() { onDisconnect=null; },
+                        gatt:{
+                            connected:false,
+                            async connect() { this.connected=true;return this; },
+                            async getPrimaryService() {
+                                if(test==='disconnect'){
+                                    this.connected=false;
+                                    onDisconnect();
+                                    throw new DOMException('Disconnect','NetworkError');
+                                }
+                                throw new DOMException('No service','NotFoundError');
+                            },
+                            disconnect() { this.connected=false; },
+                        },
+                    };
+                },
+            };
+            Object.defineProperty(navigator,'bluetooth',{value:test==='unsupported'?undefined:bluetooth});
+        },test);
+        await page.route('**/*',route=>route.fulfill({body:gunzipSync(control),contentType:'text/html'}));
+        await page.goto('https://fixture.invalid/');
+        if(test!=='unsupported') await page.click('#pair');
+        await page.waitForSelector('#status.error');
+        const expected={unsupported:'未启用网页蓝牙',cancel:'未选中设备',disconnect:'配对时连接断开',wrongService:'未找到 ONE-G'};
+        assert((await page.innerText('#status')).includes(expected[test]));
+        assert.equal(await page.isDisabled('#pair'),test==='unsupported');
+        assert(!await page.isVisible('main'));
+        assert(await page.evaluate(()=>!device && !rx && !tx && !waiting && !cancelSetup));
+        await page.close();
+    }
+    console.log('BLE unsupported, chooser cancellation, early disconnect and missing service passed');
+}
+
 async function remote(browser, ble, modes) {
     const page = await phone(browser);
     const commands = [], unexpected = [];
-    const config = 'CFG ' + modes + (modes.includes('L') ? ' 25' : ' 0');
+    let config = 'CFG ' + modes + (modes.includes('L') ? ' 25' : ' 0');
     let arm = 0;
     let fault = '';
     const renewals = [];
+    const sequences = [];
     const token = 'd'.repeat(32);
     if (ble) {
         await page.exposeFunction('notifyRemote', cmd => {
             commands.push(cmd);
+            if(cmd.startsWith('SPEED ')){
+                config='CFG '+modes+' '+cmd.split(' ')[1];
+                return 'OK '+cmd;
+            }
             return cmd === 'CFG' ? config : cmd === 'I 4' ? 'I 4 0' : 'OK ' + cmd[0];
         });
-        await page.addInitScript(() => {
+        await page.addInitScript(simulatePrompt => {
             const uuid = i => '6e40000' + i + '-b5a3-f393-e0a9-e50e24dcca9e';
-            let onNotify, disconnected;
+            let onNotify, disconnected, writing=false;
+            window.setupAttempts={subscribe:0,config:0};
+            const tx = {
+                addEventListener(event, fn) { if (event === 'characteristicvaluechanged') onNotify = fn; },
+                removeEventListener() { onNotify = null; },
+                async startNotifications() {
+                    if(++window.setupAttempts.subscribe===1 && simulatePrompt)
+                        throw new DOMException('Authentication required','NetworkError');
+                },
+            };
             const service = {
                 getCharacteristic(id) {
-                    if (id === uuid(3)) return {
-                        addEventListener(event, fn) { if (event === 'characteristicvaluechanged') onNotify = fn; },
-                        startNotifications() {},
-                    };
+                    if (id === uuid(3)) return tx;
                     if (id !== uuid(2)) throw Error('Wrong NUS RX');
                     return {
                         async writeValueWithResponse(bytes) {
                             if (bytes.length > 20) throw Error('Too long');
-                            const reply = await window.notifyRemote(new TextDecoder().decode(bytes));
-                            onNotify({ target: { value: new DataView(new TextEncoder().encode(reply + '\n').buffer) } });
+                            const cmd = new TextDecoder().decode(bytes);
+                            if (cmd==='CFG' && ++window.setupAttempts.config===1 && simulatePrompt)
+                                throw new DOMException('Insufficient encryption','NetworkError');
+                            if (writing) throw Error('Overlapping ATT writes');
+                            writing=true;
+                            const reply = await window.notifyRemote(cmd);
+                            tx.value=new DataView(new TextEncoder().encode(reply+'\n').buffer);
+                            onNotify({target:tx});
+                            await new Promise(r=>setTimeout(r,8));
+                            writing=false;
                         },
                     };
                 },
@@ -594,6 +664,8 @@ async function remote(browser, ble, modes) {
             Object.defineProperty(navigator, 'bluetooth', { value: {
                 requestDevice(options) {
                     if (options.filters[0].services[0] !== uuid(1)) throw Error('Wrong advertised service');
+                    if (options.filters[1].namePrefix!=='ONE-G-' || options.optionalServices[0]!==uuid(1))
+                        throw Error('No discovery by name');
                     return {
                         name: 'ONE-G-DA09',
                         addEventListener(event, fn) { if (event === 'gattserverdisconnected') disconnected = fn; },
@@ -606,7 +678,7 @@ async function remote(browser, ble, modes) {
                     };
                 },
             } });
-        });
+        },modes==='LRBI');
     }
     await page.route('**/*', route => {
         const req = route.request(), endpoint = new URL(req.url()).pathname, headers = req.headers();
@@ -622,15 +694,23 @@ async function remote(browser, ble, modes) {
         const cmd = req.postData();
         commands.push(cmd);
         if (cmd === 'CFG') return reply(config);
-        if (cmd === 'ARM') return reply(String(++arm));
+        if (cmd.startsWith('SPEED ')) {
+            config='CFG '+modes+' '+cmd.split(' ')[1];
+            return reply('OK '+cmd);
+        }
+        if (cmd === 'ARM') {sequences.length=0;return reply(String(++arm));}
+        if (/^[DV] /.test(cmd)) {
+            if(headers['x-drive'] !== String(arm)) return reply('ERR EXPIRED', 409);
+            sequences.push(Number(headers['x-drive-seq']));
+        }
         if (cmd.startsWith('D ') && fault) {
             if (fault === 'expired') return reply('ERR EXPIRED',409);
             if (fault === 'board') return reply('ERR BOARD');
             if (fault === 'lost') return route.abort();
             renewals.push(Date.now());
-            return setTimeout(()=>reply('OK D').catch(()=>{}),fault === 'slow'?290:460);
+            const delay = fault==='slow'?290:fault==='oneLate' && sequences.length!==3?22:460;
+            return setTimeout(()=>reply('OK D').catch(()=>{}),delay);
         }
-        if (/^[DV] /.test(cmd) && headers['x-drive'] !== String(arm)) return reply('ERR EXPIRED', 409);
         if (cmd === 'I 4') return reply('I 4 0');
         if (cmd === 'CLOSE') return reply('OK CLOSE');
         return reply('OK ' + cmd[0]);
@@ -638,7 +718,12 @@ async function remote(browser, ble, modes) {
     await page.goto(ble ? 'https://fixture.invalid/' : 'http://192.168.1.88/');
     assert.equal(await page.isVisible('#auth'), !ble);
     assert.equal(await page.isVisible('#pair-panel'), ble);
-    if (ble) await page.click('#pair');
+    if (ble) {
+        if (process.env.SCREEN_DIR && modes==='LRBI') await page.screenshot({
+            path:path.join(process.env.SCREEN_DIR,'ble-setup.png'), fullPage:true,
+        });
+        await page.click('#pair');
+    }
     else {
         await page.fill('#pin', '110110');
         await page.click('#connect');
@@ -649,6 +734,10 @@ async function remote(browser, ble, modes) {
     }
     await page.waitForSelector('main:visible');
     assert.equal(commands[0], 'CFG');
+    if(ble && modes==='LRBI') {
+        assert.deepEqual(await page.evaluate(()=>window.setupAttempts),{subscribe:2,config:2});
+        assert.deepEqual(commands,['CFG']);
+    }
     assert.equal(await page.isVisible('#car'), modes.includes('L'));
     assert.equal(await page.isVisible('#accessories'), !modes.includes('L'));
     assert.equal(await page.isVisible('#remote-views'), modes.includes('L') && /[^LR]/.test(modes));
@@ -697,7 +786,33 @@ async function remote(browser, ble, modes) {
         await pause(70);
         assert.equal(commands.at(-1), 'S');
         assert.equal(commands.includes('ARM'), !ble);
+        if (modes === 'LRRL') {
+            await page.locator('#speed').fill('34');
+            await page.locator('#speed').fill('87');
+            await page.waitForFunction(()=>document.querySelector('#speed-save').textContent.includes('已保存 87%'));
+            assert.deepEqual(commands.filter(c=>c.startsWith('SPEED ')),['SPEED 87']);
+            assert.equal(config,'CFG LRRL 87');
+            await page.locator('#speed').fill('87');
+            await pause(450);
+            assert.equal(commands.filter(c=>c.startsWith('SPEED ')).length,1);
+        }
         if (!ble && modes === 'LRBI') {
+            fault = 'oneLate';
+            await page.locator('#speed').fill('65');
+            const start=commands.length;
+            await button.hover();
+            await page.mouse.down();
+            await pause(1200);
+            assert(sequences.length>=7);
+            assert.deepEqual(sequences,sequences.map((_,i)=>i+1));
+            assert.deepEqual(commands.slice(start),['ARM',...sequences.map(()=>'D F 65')]);
+            assert((await page.innerText('#status')).includes('松开停车'));
+            await page.mouse.up();
+            await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('已确认停车'));
+            assert.equal(commands.at(-1),'S');
+            await page.waitForFunction(()=>document.querySelector('#speed-save').textContent.includes('已保存 65%'));
+            assert.equal(commands.at(-1),'SPEED 65');
+            renewals.length=0;
             fault = 'slow';
             await button.hover();
             await page.mouse.down();
@@ -705,6 +820,17 @@ async function remote(browser, ble, modes) {
             await page.mouse.up();
             await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('已确认停车'));
             assert(renewals.length >= 3 && renewals[2]-renewals[1]<400);
+            fault = 'timeout';
+            await button.hover();
+            await page.mouse.down();
+            await page.waitForFunction(()=>hold?.pending?.size===2);
+            await page.mouse.up();
+            await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('已确认停车'));
+            assert.equal(commands.at(-1),'S');
+            const afterStop=commands.length;
+            await pause(530);
+            assert.equal(commands.length,afterStop);
+            assert.equal(sequences.length,2);
             for (const [kind,reason] of Object.entries({expired:'已过期',board:'扩展板未确认',lost:'局域网请求失败',timeout:'350 毫秒'})) {
                 fault = kind;
                 await button.hover();
@@ -749,7 +875,7 @@ async function remote(browser, ble, modes) {
         await page.getByText('正转', { exact: true }).hover();
         await page.mouse.down();
         await pause(75);
-        assert.equal(commands.at(-1), 'V 2 15');
+        assert.equal(commands.at(-1), 'V 2 50');
         await page.mouse.up();
         await pause(75);
         assert.equal(commands.at(-1), 'S');
@@ -820,6 +946,7 @@ async function remote(browser, ble, modes) {
         for (const mode of ['first', 'web', 'ble', 'modem']) await setup(browser, mode);
         await firmwareUpload(browser);
         await drivePortal(browser);
+        await bleErrors(browser);
         for (const ble of [false, true]) {
             for (const modes of ['LRBI', 'PVBI', 'LRRL']) await remote(browser, ble, modes);
         }

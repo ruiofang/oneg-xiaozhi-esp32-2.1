@@ -8,6 +8,7 @@
 #include <esp_random.h>
 #include <nvs.h>
 
+#include <atomic>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -303,6 +304,7 @@ DollConfig LoadConfig() {
 struct ConfigState {
     std::mutex mutex;
     DollConfig config = LoadConfig();
+    std::atomic<int> active_speed{config.car_mode ? config.car_speed : 0};
     bool reset_pending = false;
 };
 
@@ -329,6 +331,7 @@ esp_err_t SaveConfigLocked(ConfigState& state, DollConfig config, const char* te
     }
     if (result == ESP_OK) {
         state.config = std::move(config);
+        state.active_speed = state.config.car_mode ? state.config.car_speed : 0;
     }
     return result;
 }
@@ -431,6 +434,18 @@ Json WebDrive(const cJSON* root) {
         return {ControlDrive("stop", 0, 0), cJSON_Delete};
     }
     const int64_t now = esp_timer_get_time();
+    if (action == "speed") {
+        // A settings update cannot arm the car or extend a driving lease.
+        if (drive_token && now < drive_until_us) throw std::invalid_argument("请先停车再保存速度");
+        const int speed = ReadInt(root, "speed", 1, 100);
+        const auto result = SetCarSpeed(speed);
+        if (result == ESP_ERR_INVALID_STATE) throw std::invalid_argument("请先启用小车模式");
+        if (result != ESP_OK) throw std::runtime_error("保存车速失败");
+        Json reply(cJSON_CreateObject(), cJSON_Delete);
+        cJSON_AddBoolToObject(reply.get(), "ok", true);
+        cJSON_AddNumberToObject(reply.get(), "speed", speed);
+        return reply;
+    }
     if (action == "arm") {
         drive_token = static_cast<int>(esp_random() % 2147483647u) + 1;
         drive_until_us = now + kWebDriveMs * 1000;
@@ -537,6 +552,24 @@ RemoteConfig GetRemoteConfig() {
     return state.config.remote;
 }
 
+int ActiveCarSpeed() {
+    return State().active_speed.load();
+}
+
+esp_err_t SetCarSpeed(int speed) {
+    if (speed < 1 || speed > 100) return ESP_ERR_INVALID_ARG;
+    auto& state = State();
+    const std::lock_guard<std::mutex> lock(state.mutex);
+    if (state.reset_pending || !state.config.car_mode) return ESP_ERR_INVALID_STATE;
+    if (state.config.car_speed == speed) return ESP_OK;
+    // Use the same record as the portal. Never save a client's stale copy of
+    // the PIN, channel mapping, lighting, input rules or calibration.
+    auto config = state.config;
+    config.car_speed = speed;
+    const auto text = SerializeConfig(config, false);
+    return text ? SaveConfigLocked(state, std::move(config), text.get()) : ESP_ERR_NO_MEM;
+}
+
 esp_err_t SetReleaseAfterMotion(int channel, bool release) {
     if (channel < 0 || channel > static_cast<int>(kChannels)) {
         return ESP_ERR_INVALID_ARG;
@@ -580,6 +613,7 @@ esp_err_t ResetDollConfig() {
     }
     if (result == ESP_OK) {
         state.config = BuildDefaults();
+        state.active_speed = 0;
         state.reset_pending = true;
     }
     return result;

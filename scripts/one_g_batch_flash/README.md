@@ -15,9 +15,20 @@ bash scripts/one_g_batch_flash/build_windows.sh build ../DIY_TOOL
 bash scripts/one_g_batch_flash/build_windows_exe.sh ../DIY_TOOL/ONE-G-USB-Batch-windows-x64.zip ../DIY_TOOL/ONE-G-USB-Batch-Windows
 ```
 
+## Linux x86_64 单文件
+
+进入工具包的 `ESP32` 目录，运行 `./ONE-G-USB-Batch --check` 核对内置完整固件的版本、运行标识和五段地址。运行 `./ONE-G-USB-Batch` 打开主界面，无需另装 Python。若解压后执行权限丢失，先运行 `chmod +x ONE-G-USB-Batch`。
+
+在 Linux x86_64 打包工位上，使用下文的源码环境并安装 PyInstaller。打包从工程根目录执行，传入完整编译目录和输出目录。脚本核对封装的每段固件、烧录桩和成品自检摘要。
+
+```sh
+python3 -m pip install -r scripts/one_g_batch_flash/requirements.txt "pyinstaller==6.15.0"
+python3 scripts/one_g_batch_flash/build_linux.py build dist/ONE-G-USB-Batch-Linux
+```
+
 ## 使用
 
-1. 在 Windows 上按上节启动。在 Linux 桌面解压工具包，打开终端进入解压目录，运行 `bash start.sh`。默认选中包内的 `build/xiaozhi.bin`。在工程内运行 `bash scripts/one_g_batch_flash/start.sh` 会选中工程的 `build/xiaozhi.bin`。
+1. 先按对应系统的步骤启动。单文件版默认使用内置完整固件，界面顶部显示版本和运行标识。若只更新应用，请从包内 `OTA/` 选择独立 BIN，确认显示 **OTA 应用更新**。默认完整烧录会写入资源分区，请先备份自制表情。在工程内运行 `bash scripts/one_g_batch_flash/start.sh` 会选中工程的 `build/xiaozhi.bin`。
 2. 点 **选择文件** 可直接选发布的 OTA `.bin`。工具读取设备分区表，写入备用 OTA 槽，校验后更新启动槽位，保留原应用、NVS 和资源包。空白板首次烧录请选择完整编译目录，或选择其中的 `xiaozhi.bin` 或 `xiaozhi.elf`。选 ELF 时，工具会核对同目录 BIN 里记录的 ELF SHA-256。完整编译目录有标准的 Bootloader、分区表、初始 OTA 数据及资源文件即可烧录，`flasher_args.json` 可选。开始批次时会复制一份固件，确保整批使用同一套文件。默认并行数为 4，可设 1 至 16。
 3. 插上本型号设备后，列表会显示已连接设备。选中设备并点 **烧录所选**，可直接提交任务。按住 Ctrl 或 Shift 可多选。需要边插边烧时，点 **开始自动烧录**，之后插入的设备自动排队。开启自动烧录时已经连接的设备继续显示，可随时手动选中烧录。
 4. 每台显示独立的 MAC、串口、进度和结果。窄窗口可横向滚动设备表格，选中一台设备可在表格下方滚动查看完整结果。**校验通过** 表示工具收到所有段的 Flash 哈希校验结果，并已发送重启。看到结果后可拔下设备并插下一台。同一批次以 MAC 去重，串口改名或烧录后 USB 重新枚举时仍按同一台处理。
@@ -48,7 +59,7 @@ python3 scripts/one_g_batch_flash/publish_eye_gif.py build/ONE-G-GIF-v1.2.1
 
 脚本会生成三份压缩包及 `SHA256SUMS.txt`。已有压缩包时直接校验，核对包内编辑器后再发布。成功后，`DIY_TOOL` 下版本号更低的 `ONE-G-GIF-vX.Y.Z` 目录自动移入 `DIY_TOOL/历史备份`，同名备份追加序号。其他工具和固件不动。新版已放入 `DIY_TOOL` 时，省略路径即可校验最高版本并归档旧版。可用 `--root` 指定其他交付目录。
 
-## Linux 环境
+## Linux 源码环境
 
 本机已有兼容 ESP-IDF Python 环境时，启动脚本会自动使用。新工位需要 Python 3.10 或更高版本及 Tkinter。Ubuntu/Debian 的 Tkinter 和虚拟环境包分别为 `python3-tk` 和 `python3-venv`。首次设置可在工具目录运行：
 

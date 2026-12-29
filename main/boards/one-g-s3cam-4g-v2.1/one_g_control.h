@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -14,6 +15,11 @@ bool LanPowerSave(bool enabled);
 // Application thread. Show the current station IP and return it for the control URL.
 std::string ShowWifiAddress();
 cJSON* RemoteStatus();
-// Only call from the application thread. One ASCII command, up to 20 bytes.
-std::string Execute(std::string_view command);
+// CFG is a local snapshot. Only D/V/S can operate hardware outside the
+// application thread. The LAN handler marks repeats of a confirmed press.
+struct DriveWindow {
+    int64_t send_before_us = 0;
+    bool renewal = false;
+};
+std::string Execute(std::string_view command, DriveWindow window = {});
 }

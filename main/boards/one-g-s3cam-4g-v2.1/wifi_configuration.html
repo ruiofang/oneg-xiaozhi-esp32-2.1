@@ -773,7 +773,7 @@
                         </div>
                         <small id="car-route" role="status"></small>
                         <label>默认速度 <output id="car-speed-text" for="car-speed"></output>
-                            <input type="range" min="1" max="100" value="25" id="car-speed">
+                            <input type="range" min="1" max="100" value="50" id="car-speed">
                         </label>
                         <button type="button" id="open-drive" onclick="switchTab('drive')" hidden>进入小车驾驶</button>
                         <small id="car-hint">保存并重启后，进入“小车驾驶”操作。</small>
@@ -809,8 +809,8 @@
                     <output for="drive-speed" id="drive-speed-text"></output>
                 </div>
                 <div id="drive-roles"></div>
-                <input type="range" min="1" max="100" value="25" id="drive-speed" aria-label="本次行驶速度">
-                <p>按住行驶，松开停车。先架空试转。</p>
+                <input type="range" min="1" max="100" value="50" id="drive-speed" aria-label="小车速度，停车后自动保存">
+                <p><span id="drive-save" role="status">停车后自动保存。</span>请先架空，松手即停。</p>
             </div>
             <div id="drive-pad">
                 <button type="button" data-drive="forward_left"><b class="arrow" style="--turn:-45deg" aria-hidden="true">↖</b>左前</button>
@@ -2563,6 +2563,44 @@
         driveSpeed.oninput = () => { document.getElementById('drive-speed-text').textContent = driveSpeed.value + '%'; };
         let openDriveOnLoad = location.hash === '#drive';
         let savedCarMode = false;
+        let savedSpeed = 50, proposedSpeed = null, speedTimer;
+        const speedNote = document.getElementById('drive-save');
+        driveSpeed.onchange = () => {
+            if (!savedCarMode) return;
+            proposedSpeed = driveSpeed.valueAsNumber;
+            carSpeed.value = driveSpeed.value;
+            showCarSpeed();
+            speedNote.textContent = '等待保存速度。';
+            clearTimeout(speedTimer);
+            speedTimer = setTimeout(storeDriveSpeed, 400);
+        };
+        async function storeDriveSpeed() {
+            clearTimeout(speedTimer);
+            if (proposedSpeed === null || driveHold || stoppingDrive || rebootPending) return;
+            if (isPortalBusy()) {
+                speedTimer = setTimeout(storeDriveSpeed, 300);
+                return;
+            }
+            const speed = proposedSpeed;
+            proposedSpeed = null;
+            if (speed === savedSpeed) {
+                speedNote.textContent = '已保存 ' + speed + '%。';
+                return;
+            }
+            setSettingsBusy(true);
+            speedNote.textContent = '正在保存速度…';
+            try {
+                const reply = await driveRequest({action:'speed', speed});
+                if (reply.speed !== speed) throw new Error('Speed was not confirmed');
+                savedSpeed = speed;
+                if (proposedSpeed === null) speedNote.textContent = '已保存 ' + speed + '%。';
+            } catch (e) {
+                savedSpeed = null;
+                if (proposedSpeed === null) speedNote.textContent = '速度未保存，请重试。';
+            } finally {
+                setSettingsBusy(false);
+            }
+        }
         let driveHold = null;
         let stoppingDrive = false;
         const channelPanels = () => Array.from(document.querySelectorAll('.doll-channel'));
@@ -2583,7 +2621,7 @@
             driveTabButton.disabled = driveTabButton.hidden = !savedCarMode;
             driveConsole.hidden = document.getElementById('open-drive').hidden = !ready;
             document.getElementById('car-hint').textContent = ready ?
-                '默认速度用于新会话和语音行驶。驾驶页调速仅本次有效。' : '请分配车轮并保存重启，再进入“小车驾驶”。';
+                '默认 50%。驾驶页调速后自动保存，后续驾驶和未指定速度的语音行驶沿用。' : '请分配车轮并保存重启，再进入“小车驾驶”。';
             document.getElementById('drive-type').textContent = left.length === 2 ? '四轮差速' : '两轮差速';
             document.getElementById('drive-roles').textContent = carRoute.textContent;
             if (!driveHold && !stoppingDrive) {
@@ -2617,7 +2655,7 @@
             const reply = await fetchWifiJson('/doll/drive', {
                 method: 'POST', headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify(data), keepalive: data.action === 'stop'
-            }, data.action === 'stop' ? 1000 : 360);
+            }, data.action === 'speed' ? 1800 : data.action === 'stop' ? 1000 : 360);
             if (!reply.ok) throw new Error('Drive not confirmed');
             return reply;
         }
@@ -2638,6 +2676,10 @@
             try {
                 const reply = await driveRequest({action: 'stop'});
                 if (reply.drive_mask !== 0) throw new Error('Stop not confirmed');
+                if (proposedSpeed !== null) {
+                    clearTimeout(speedTimer);
+                    speedTimer = setTimeout(storeDriveSpeed, 150);
+                }
                 status.textContent = failed ? '行驶请求中断，扩展板已确认停车。请重新按住。' : '扩展板已确认停车指令';
             } catch (e) {
                 status.textContent = '未收到停车确认，请检查车辆状态、供电和扩展板固件。';
@@ -2954,10 +2996,19 @@
             result.className = 'port-result';
             result.setAttribute('role', 'status');
             panel.append(lights, rotation, inputs, inputHint, hint, tools, spinTools, result);
-            for (const [label, speed] of [['反转', -15], ['测停转', 0], ['正转', 15]]) {
+            const testSpeed = document.createElement('input');
+            Object.assign(testSpeed, {type:'range', min:'1', max:'100', value:'50'});
+            const speedLabel = document.createElement('label');
+            const testValue = document.createElement('output');
+            speedLabel.style.flexBasis = '100%';
+            speedLabel.append('试转速度 ', testValue, testSpeed);
+            testSpeed.oninput = () => { testValue.textContent = testSpeed.value + '%'; };
+            testSpeed.oninput();
+            spinTools.append(speedLabel);
+            for (const [label, direction] of [['反转', -1], ['测停转', 0], ['正转', 1]]) {
                 const button = document.createElement('button');
                 button.textContent = label;
-                bindDrive(button, () => ({action: 'spin', channel: channel.channel, speed}), result);
+                bindDrive(button, () => ({action: 'spin', channel: channel.channel, speed: direction * testSpeed.valueAsNumber}), result);
                 spinTools.append(button);
             }
 
@@ -3001,7 +3052,7 @@
                 const spin = Number(mode.value) === 3;
                 spinTools.hidden = !spin || !panel.spinSaved();
                 if (spin && !driveHold && !stoppingDrive) {
-                    result.textContent = spinTools.hidden ? '请保存并重启后再试转。' : '架空车轮，按住低速试转。松开即停。';
+                    result.textContent = spinTools.hidden ? '请保存并重启后再试转。' : '先架空车轮，调低试转速度。按住试转，松开即停。';
                 }
                 updateRole();
             };
@@ -3172,7 +3223,10 @@
                 remotePin.placeholder = config.default_pin ? '当前为默认码 123456，留空不变' :
                     config.pin_set ? '已自定义，留空保留原控制码' : '配置读取异常，请重新设置控制码';
                 remotePin.value = '';
-                driveSpeed.value = carSpeed.value = config.car_speed ?? 25;
+                clearTimeout(speedTimer);
+                proposedSpeed = null;
+                savedSpeed = config.car_speed ?? 50;
+                driveSpeed.value = carSpeed.value = savedSpeed;
                 driveSpeed.oninput();
                 showCarSpeed();
                 document.getElementById('doll-channels').replaceChildren(...config.channels.map(renderDollChannel));
