@@ -1,6 +1,6 @@
 //go:build windows
 
-// Launcher for the portable Windows package. The runtime lives beside the app.
+// Build alone for the portable folder, or with standalone_windows.go for one EXE.
 package main
 
 import (
@@ -11,20 +11,39 @@ import (
 	"unsafe"
 )
 
-func main() {
+const bundlePrefix = "ONE-G-GIF/"
+
+var extractBundle func(string) error
+
+func launch() error {
 	executable, err := os.Executable()
-	if err == nil {
-		root := filepath.Dir(executable)
-		program := filepath.Join(root, "runtime", "pythonw.exe")
-		script := filepath.Join(root, "app", "eye_gif_desktop.py")
-		command := exec.Command(program, script)
-		command.Dir = root
-		err = command.Run()
-	}
 	if err != nil {
+		return err
+	}
+	root := filepath.Dir(executable)
+	if extractBundle != nil {
+		root, err = os.MkdirTemp("", "one-g-gif-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(root)
+		if err := extractBundle(root); err != nil {
+			return err
+		}
+	}
+	program := filepath.Join(root, "runtime", "pythonw.exe")
+	script := filepath.Join(root, "app", "eye_gif_desktop.py")
+	command := exec.Command(program, append([]string{"-X", "utf8", "-B", script}, os.Args[1:]...)...)
+	command.Dir = root
+	return command.Run()
+}
+
+func main() {
+	if err := launch(); err != nil {
 		title, _ := syscall.UTF16PtrFromString("ONE-G 猫眼 GIF")
-		message, _ := syscall.UTF16PtrFromString("应用未能启动或正常退出，请确认已完整解压工具包。\n" + err.Error())
+		message, _ := syscall.UTF16PtrFromString("程序启动或运行失败，请检查临时目录空间。\n" + err.Error())
 		dialog := syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW")
 		dialog.Call(0, uintptr(unsafe.Pointer(message)), uintptr(unsafe.Pointer(title)), 0x10)
+		os.Exit(1)
 	}
 }

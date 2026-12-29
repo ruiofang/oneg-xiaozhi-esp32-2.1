@@ -252,6 +252,41 @@ async function test(browser) {
     assertSize(upright, 213, 160);
     await select('rotation', '270');
     await write('single', upright);
+    // Freeze a PNG and a different animated template, save/reload, then send one USB job.
+    await page.click('#batch-add');
+    await idle();
+    await page.click('#batch-add');
+    await idle();
+    assert.equal(await page.locator('#batch-list li').count(), 1);
+    await page.click('#template-mode');
+    await select('preset', 'sad');
+    await page.fill('#scale', '92');
+    await page.click('#batch-add');
+    await idle();
+    assert.equal(await page.locator('#batch-list li').count(), 2);
+    const bundle = await download('batch-save', 'pair.ogeyes');
+    const end = bundle.indexOf(10, 12);
+    assert.equal(bundle.subarray(0,12).toString(), 'ONEG-EYES-1\n');
+    const rows = JSON.parse(bundle.subarray(12, end).toString());
+    assert.deepEqual(rows[0], ['single','happy',upright.length]);
+    assert.deepEqual(rows[1].slice(0,2), ['single','sad']);
+    assert(bundle.subarray(end+1, end+1+upright.length).equals(upright));
+    await page.locator('#batch-list button').first().click();
+    assert.equal(await page.locator('#batch-list li').count(), 1);
+    await upload('batch-file','broken.ogeyes','application/octet-stream',bundle.subarray(0,-3));
+    assert.equal(await page.locator('#batch-list li').count(), 1);
+    await page.click('#batch-clear');
+    await upload('batch-file','pair.ogeyes','application/octet-stream',bundle);
+    assert.equal(await page.locator('#batch-list li').count(), 2);
+    if (dir) await page.screenshot({path:path.join(dir,'batch.png')});
+    await page.click('#usb-flash-batch');
+    await idle();
+    assert.deepEqual(await page.evaluate(()=>window.lastWrite), {
+        action:'flash-batch', serial:'fake', target:'', layout:'', body:bundle.toString('base64'),
+    });
+    assert.equal(await page.locator('#batch-list li').count(), 2);
+    await page.setViewportSize({width: 390, height:844});
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     assert.deepEqual(errors, []);
 }
 

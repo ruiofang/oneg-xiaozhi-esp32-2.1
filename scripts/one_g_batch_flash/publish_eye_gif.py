@@ -1,6 +1,8 @@
 """Package a staged ONE-G GIF release, then archive older versions in DIY_TOOL."""
 import argparse
 import hashlib
+import io
+import mmap
 import os
 from pathlib import Path
 import re
@@ -34,6 +36,21 @@ def digest(path):
     return sha.hexdigest()
 
 
+def embedded_editor(start):
+    """Validate the actual Qt editor shipped inside a standalone executable."""
+    if start.suffix == ".exe":
+        # Go embeds the portable ZIP before the PE trailer, outside ZipFile's
+        # usual end-of-file search window.
+        with start.open("rb") as inp, mmap.mmap(inp.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            end = data.rfind(b"PK\x05\x06")
+            if end < 0:
+                raise ValueError("未找到内置 Windows 编辑器")
+            with zipfile.ZipFile(io.BytesIO(data[:end+22])) as z:
+                return z.read("ONE-G-GIF/app/eye_gif_studio.html")
+    from PyInstaller.archive.readers import CArchiveReader
+    return CArchiveReader(str(start)).extract("eye_gif_studio.html")
+
+
 def package(release):
     tag = release.name.removeprefix("ONE-G-GIF-")
     html = (release / "ONE-G-GIF-USB/eye_gif_studio.html").read_bytes()
@@ -45,11 +62,15 @@ def package(release):
     for platform, relative, launcher, editor, fmt in PACKAGES:
         folder = release / relative
         start = folder / launcher
-        if not start.is_file() or not start.stat().st_size or (folder / editor).read_bytes() != html:
+        if not start.is_file() or not start.stat().st_size:
+            raise ValueError(f"{platform} 启动文件缺失")
+        standalone = platform != "USB" and not (folder / editor).exists()
+        page_data = embedded_editor(start) if standalone else (folder / editor).read_bytes()
+        if page_data != html:
             raise ValueError(f"{platform} 启动文件缺失或编辑器不一致")
         suffix = ".zip" if fmt == "zip" else ".tar.gz"
         name = f"ONE-G-GIF-{platform}-{tag}-{date[1]}{suffix}"
-        packages[name] = (folder, editor, fmt, suffix)
+        packages[name] = (folder, launcher if standalone else editor, fmt, suffix)
 
     archives = release / "压缩包"
     if archives.is_symlink():
@@ -80,7 +101,11 @@ def package(release):
         else:
             with tarfile.open(path, "r:gz") as archive:
                 embedded = archive.extractfile(member).read()
-        if embedded != html:
+        if editor.endswith(".html"):
+            valid = embedded == html
+        else:
+            valid = hashlib.sha256(embedded).hexdigest() == digest(folder / editor)
+        if not valid:
             raise ValueError(f"{name} 内的编辑器与发布目录不一致")
 
 

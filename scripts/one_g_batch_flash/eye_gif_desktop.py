@@ -87,7 +87,7 @@ class EditorPage(QWebEnginePage):
 
     def javaScriptConfirm(self, _origin, message):
         return QMessageBox.question(
-            self.window, "确认 USB 操作", message,
+            self.window, "ONE-G · 确认操作", message,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         ) == QMessageBox.StandardButton.Yes
@@ -130,6 +130,7 @@ class EditorWindow(QMainWindow):
             ".gif": "GIF 图片 (*.gif)",
             ".json": "编辑参数 (*.json)",
             ".bin": "ONE-G 资源备份 (*.bin)",
+            ".ogeyes": "ONE-G 表情清单 (*.ogeyes)",
         }.get(suffix, "所有文件 (*)")
         filename, _ = QFileDialog.getSaveFileName(
             self, "保存 " + suggested, str(Path(self.save_dir) / suggested), filter_text,
@@ -158,6 +159,15 @@ def main():
     for stream in ("stdout", "stderr"):
         if getattr(sys, stream) is None:
             setattr(sys, stream, open(os.devnull, "w", encoding="utf-8"))
+    if sys.argv[1:] == ["--check"]:
+        import esptool
+        import hashlib
+        from eye_gif_usb import ESPTOOL_VERSION
+        page = EDITOR.read_bytes()
+        if esptool.__version__ != ESPTOOL_VERSION or b'usb-flash-batch' not in page:
+            raise RuntimeError("编辑器或 USB 组件版本不正确")
+        print("ONE-G-GIF", hashlib.sha256(page).hexdigest(), "esptool", esptool.__version__)
+        return 0
     # The small Canvas preview works in software on systems with older GPUs.
     os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu")
     app = QApplication(sys.argv)

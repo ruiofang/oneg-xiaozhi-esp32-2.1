@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ONE-G 猫眼 GIF v1.2.1</title>
+  <title>ONE-G 猫眼 GIF v1.3.0</title>
   <style>
     :root {
       color-scheme: dark;
@@ -61,6 +61,29 @@
     .transport { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
     .transport output { min-width: 4em; text-align: right; font-variant-numeric: tabular-nums; }
     .editor { padding: 16px; }
+    .batch-entry { border-bottom: 1px solid var(--line); padding-bottom: 14px; margin-bottom: 14px; }
+    .batch-entry .row button { font-size: .86rem; }
+    #batch-jump { color: var(--mint); font-variant-numeric: tabular-nums; }
+    #batch-count { color: var(--mint); font-size: .86rem; }
+    #batch-list { max-height: 306px; overflow: auto; padding: 0; margin: 10px 0 0; }
+    #batch-list li { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+    #batch-list img { background: #000; width: 56px; height: 52px; object-fit: contain; border-radius: 6px; }
+    #batch-list div { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: .9rem; }
+    #batch-list small { display: block; color: var(--muted); font-size: .78rem; margin-top: 3px; }
+    #batch-list button { font-size: .8rem; }
+    #batch-list [data-active] { color: var(--mint); }
+    #usb-section { scroll-margin-top: 14px; }
+    #usb-controls { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+    .device-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+    #usb-status { color: var(--mint); }
+    #usb-status[data-error=true] { color: #ffc6b1; }
+    #usb-controls details { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+    #usb-controls summary { cursor: pointer; font-size: .88rem; }
+    @media (max-width: 420px), (min-width: 681px) and (max-width: 920px) {
+      .batch-entry .fields { grid-template-columns: minmax(0, 1fr); }
+      #batch-list li { gap: 6px; }
+      #batch-list img { width: 44px; height: 44px; }
+    }
     .section + .section, #usb-section { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
     .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; margin-top: 8px; }
     .field { display: grid; gap: 4px; min-width: 0; font-size: .86rem; }
@@ -111,7 +134,7 @@
 <main>
   <header>
     <h1>ONE-G 猫眼 GIF</h1>
-    <span class="muted">v1.2.1 · 更新于 <time datetime="2026-12-28">2026-12-28</time></span>
+    <span class="muted">v1.3.0 · 更新于 <time datetime="2026-12-29">2026-12-29</time></span>
   </header>
   <div class="grid">
     <section class="panel preview" aria-labelledby="preview-title">
@@ -205,6 +228,29 @@
     </section>
 
     <section class="panel editor">
+      <div class="batch-entry" id="batch-entry">
+        <div class="row between">
+          <h2>批量换表情</h2>
+          <button id="batch-jump" type="button">查看清单 · 0</button>
+        </div>
+        <div class="fields">
+          <label class="field">替换表情<select id="usb-target"></select></label>
+          <label class="field">设备屏幕数量
+            <select id="usb-layout">
+              <option value="" id="follow-layout">跟随模板</option>
+              <option value="dual">单屏（一块屏幕）</option>
+              <option value="single">双屏（两块屏幕并联）</option>
+            </select>
+          </label>
+        </div>
+        <p id="usb-hint" class="muted"></p>
+        <div class="row settings">
+          <button class="primary" id="batch-add" type="button">加入清单</button>
+          <button id="batch-open" type="button">载入清单</button>
+          <input type="file" id="batch-file" accept=".ogeyes" hidden>
+        </div>
+        <p id="batch-status" class="muted status" role="status">调好一个表情后加入清单，全部准备好再一起写入。</p>
+      </div>
       <div id="template-controls">
       <div class="section">
         <div class="row between">
@@ -300,36 +346,37 @@
         <p class="muted">保持原图比例，透明区和留边填黑。缩放和偏移应用到每一帧，留边线仅供预览。</p>
       </div>
       <div class="section" id="usb-section">
-        <h2>写入 ESP32-S3</h2>
-        <p class="muted" id="usb-offline">直接打开 HTML 可制作和下载。写入设备请用桌面应用，或运行 eye_gif_usb.py 并打开它提供的本机网址。</p>
+        <div class="row between">
+          <h2>待写入清单</h2><span id="batch-count">0 个表情</span>
+        </div>
+        <ul id="batch-list" aria-label="已加入的表情" hidden></ul>
+        <p class="muted status" id="batch-hint">清单为空。可先制作表情，也可以直接写入当前画面。</p>
+        <div class="row settings">
+          <button type="button" id="batch-back">继续编辑</button>
+          <button type="button" id="batch-save" disabled>保存清单</button>
+          <button type="button" id="batch-clear" disabled>清空</button>
+        </div>
+        <p class="muted" id="usb-offline">可离线编辑和保存清单。用 ONE-G-GIF 桌面版载入清单，或运行 eye_gif_usb.py 打开本机网址后写入。</p>
         <div id="usb-controls" hidden>
-          <div class="fields">
+          <div class="device-line">
             <label class="field">USB 设备<select id="usb-device"></select></label>
-            <label class="field">替换表情<select id="usb-target"></select></label>
-          </div>
-          <label class="field settings">设备屏幕数量
-            <select id="usb-layout">
-              <option value="" id="follow-layout">跟随模板</option>
-              <option value="dual">单屏（一块屏幕）</option>
-              <option value="single">双屏（两块屏幕并联）</option>
-            </select>
-          </label>
-          <p id="usb-hint" class="muted"></p>
-          <div class="row settings">
             <button id="usb-refresh" type="button">刷新设备</button>
-            <button class="primary" id="usb-flash" type="button">写入表情</button>
+          </div>
+          <div class="row settings">
+            <button class="primary" id="usb-flash" type="button">写入当前表情</button>
+            <button class="primary" id="usb-flash-batch" type="button" hidden>全部写入设备</button>
             <button id="usb-restore" type="button">恢复上次备份</button>
           </div>
-          <div class="section">
-            <h2>整套资源备份与烧写</h2>
+          <p class="status muted" id="usb-status" role="status"></p>
+          <details>
+            <summary>整套资源备份与烧写</summary>
             <div class="row settings">
               <button id="usb-backup" type="button">备份整套资源</button>
               <button id="usb-flash-assets" type="button">烧写资源 BIN</button>
               <input id="assets-file" type="file" accept=".bin,application/octet-stream" hidden>
             </div>
             <p class="muted">备份或烧写整个资源分区，包括猫眼 GIF、字体和语音模型。请使用与设备固件匹配的资源 BIN。</p>
-          </div>
-          <p class="status muted" id="usb-status" role="status"></p>
+          </details>
         </div>
       </div>
     </section>
@@ -1031,6 +1078,9 @@ let imported = null;
 let importedFile = null;
 let templateName = '';
 let busy = false;
+let batch = new Map();
+const BATCH_MAGIC = 'ONEG-EYES-1\n';
+const ASSET_CAPACITY = 0x980000;
 let playing = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 let position = 0;
 let lastFrameTime = null;
@@ -1075,7 +1125,7 @@ function setBusy(value) {
     busy = value;
     for (const id of ['screen', 'rotation', 'art-rotation', 'scale', 'scale-reset', 'center', 'inset', 'download',
         'import-image', 'template-mode', 'save-settings', 'open-settings', 'usb-refresh', 'usb-device',
-        'usb-target', 'usb-layout', 'layout', 'device-size']) {
+        'usb-target', 'usb-layout', 'layout', 'device-size', 'batch-add', 'batch-open', 'preset', 'reset']) {
         $(id).disabled = busy;
     }
     updateFraming();
@@ -1087,6 +1137,11 @@ function updateUsbButtons() {
     for (const id of ['usb-flash', 'usb-restore', 'usb-backup', 'usb-flash-assets']) {
         $(id).disabled = !enabled;
     }
+    $('usb-flash').hidden = batch.size > 0;
+    $('usb-flash-batch').hidden = !batch.size;
+    $('usb-flash-batch').disabled = !enabled || !batch.size;
+    $('batch-save').disabled = $('batch-clear').disabled = busy || !batch.size;
+    for (const button of $('batch-list').querySelectorAll('button')) button.disabled = busy;
 }
 
 function updateFraming() {
@@ -1139,8 +1194,11 @@ function layoutName(layout) {
 function updateUsbHint() {
     const size = deviceSize(activeScreen());
     $('follow-layout').textContent = (imported ? '沿用当前布局 · ' : '跟随模板 · ') + layoutName(state.layout);
-    $('usb-hint').textContent = '将写入' + layoutName(usbLayout()) + '资源，设备用 GIF 为 ' +
-        size.width + ' × ' + size.height + '。请与主控「硬件设置」中的屏幕数量和方向保持一致。';
+    $('usb-hint').textContent = layoutName(usbLayout()) + ' · 设备 GIF ' +
+        size.width + ' × ' + size.height + '。请核对主控的屏幕数量和方向。';
+    const key = usbLayout() + '/' + $('usb-target').value;
+    $('batch-add').textContent = batch.has(key) ? '更新清单中的表情' : '加入清单';
+    for (const row of $('batch-list').children) row.toggleAttribute('data-active', row.dataset.key === key);
 }
 
 function syncOrientation() {
@@ -1266,6 +1324,7 @@ $('preset').addEventListener('change', () => setPreset($('preset').value));
 $('reset').addEventListener('click', () => setPreset($('preset').value, true));
 $('round').addEventListener('change', () => $('display').classList.toggle('round', $('round').checked));
 $('usb-layout').addEventListener('change', updateUsbHint);
+$('usb-target').addEventListener('change', updateUsbHint);
 $('play').addEventListener('click', () => setPlaying(!playing));
 $('seek').addEventListener('input', () => {
     const duration = imported?.duration ?? state.duration;
@@ -1404,6 +1463,146 @@ function encodeBody(blob) {
     });
 }
 
+function batchLabel({layout, target}) {
+    return layoutName(layout) + ' · ' + PRESETS[target][0] + ' (' + target + ')';
+}
+
+function batchMessage(message, error = false) {
+    $('batch-status').textContent = message;
+    $('batch-status').dataset.error = String(error);
+}
+
+// Store the encoded GIF, not live editor parameters or the source file.
+function batchBlob(items = batch) {
+    const edits = [...items.values()];
+    const manifest = edits.map(item => [item.layout, item.target, item.gif.size]);
+    const file = new Blob([BATCH_MAGIC, JSON.stringify(manifest), '\n', ...edits.map(item => item.gif)],
+        {type: 'application/octet-stream'});
+    if (file.size > ASSET_CAPACITY) throw new Error('清单超过资源分区容量，请缩短动画或减少帧数。');
+    return file;
+}
+
+function renderBatch(message) {
+    const list = $('batch-list');
+    for (const img of list.querySelectorAll('img')) URL.revokeObjectURL(img.src);
+    list.replaceChildren();
+    list.hidden = !batch.size;
+    let bytes = 0;
+    for (const [key, item] of batch) {
+        bytes += item.gif.size;
+        const row = document.createElement('li');
+        row.dataset.key = key;
+        const img = new Image();
+        img.alt = PRESETS[item.target][0];
+        img.src = URL.createObjectURL(item.gif);
+        const title = document.createElement('div');
+        title.textContent = PRESETS[item.target][0] + ' · ' + item.target;
+        const detail = document.createElement('small');
+        detail.textContent = layoutName(item.layout) + ' · ' + item.width + ' × ' + item.height +
+            ' · ' + (item.gif.size / 1024).toFixed(1) + ' KB';
+        title.append(detail);
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.textContent = '移除';
+        remove.setAttribute('aria-label', '移除' + batchLabel(item));
+        remove.onclick = () => {
+            if (busy) return;
+            batch.delete(key);
+            renderBatch('已移除' + batchLabel(item) + '。');
+        };
+        row.append(img, title, remove);
+        list.append(row);
+    }
+    $('batch-count').textContent = batch.size + ' 个表情 · ' + (bytes / 1024).toFixed(1) + ' KB';
+    $('batch-jump').textContent = '查看清单 · ' + batch.size;
+    $('usb-flash-batch').textContent = '全部写入设备（' + batch.size + '）';
+    $('batch-hint').textContent = batch.size ? '只写入清单中的表情。关闭前可保存清单，方便下次继续。' :
+        '清单为空。可先制作表情，也可以直接写入当前画面。';
+    setUsbStatus($('usb-device').value ? '' : '接上 USB 数据线后刷新设备列表。');
+    batchMessage(message);
+    updateUsbHint();
+    updateUsbButtons();
+}
+
+$('batch-add').onclick = async () => {
+    if (busy) return;
+    const layout = usbLayout(), target = $('usb-target').value;
+    const key = layout + '/' + target;
+    const screen = activeScreen();
+    const {width, height} = deviceSize(screen);
+    const label = batchLabel({layout, target});
+    const updating = batch.has(key);
+    if (updating && !window.confirm('用当前画面替换清单中的' + label + '？')) return;
+    setBusy(true);
+    try {
+        const gif = await encodeGif({...state}, screen, n => batchMessage('正在生成设备 GIF… ' + n + '%'), true);
+        const next = new Map(batch);
+        next.set(key, {layout, target, width, height, gif});
+        batchBlob(next);
+        batch = next;
+        renderBatch((updating ? '已更新' : '已加入') + label + '。可继续制作，或点「查看清单」。');
+    } catch (error) {
+        batchMessage('未加入清单。' + error.message, true);
+    } finally {
+        setBusy(false);
+    }
+};
+$('batch-jump').onclick = () => $('usb-section').scrollIntoView({block: 'center'});
+$('batch-back').onclick = () => $('batch-entry').scrollIntoView({block: 'start'});
+$('batch-clear').onclick = () => {
+    if (busy || !batch.size || !window.confirm('清空待写入清单？设备中的表情不受影响。')) return;
+    batch.clear();
+    renderBatch('清单已清空。');
+};
+$('batch-save').onclick = () => {
+    if (!busy && batch.size) downloadBlob(batchBlob(), 'ONE-G-表情清单.ogeyes');
+};
+$('batch-open').onclick = () => $('batch-file').click();
+$('batch-file').onchange = async event => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (!file || busy) return;
+    setBusy(true);
+    try {
+        if (!file.size || file.size > ASSET_CAPACITY) throw new Error('文件大小无效。');
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const start = BATCH_MAGIC.length;
+        const end = bytes.indexOf(10, start);
+        const decoder = new TextDecoder();
+        if (decoder.decode(bytes.subarray(0, start)) !== BATCH_MAGIC || end < 0 || end > start + 8192)
+            throw new Error('请选择本工具保存的 .ogeyes 文件。');
+        const rows = JSON.parse(decoder.decode(bytes.subarray(start, end)));
+        if (!Array.isArray(rows) || !rows.length || rows.length > 128) throw new Error('条目数量无效。');
+        const next = new Map();
+        let offset = end + 1;
+        for (const row of rows) {
+            if (!Array.isArray(row) || row.length !== 3) throw new Error('清单目录损坏。');
+            const [layout, target, length] = row;
+            if (!['single', 'dual'].includes(layout) || typeof target !== 'string' || !Object.hasOwn(PRESETS, target) ||
+                !Number.isSafeInteger(length) || length < 14 || offset + length > bytes.length)
+                throw new Error('表情名称、屏幕或文件长度无效。');
+            const key = layout + '/' + target;
+            const view = new DataView(bytes.buffer, offset, length);
+            const width = view.getUint16(6, true), height = view.getUint16(8, true);
+            if (next.has(key) || decoder.decode(bytes.subarray(offset, offset+6)) !== 'GIF89a' ||
+                !['160x160','160x213','213x160'].includes(width + 'x' + height) || bytes[offset+length-1] !== 59)
+                throw new Error('清单有重复条目或不兼容的 GIF。');
+            const gif = new Blob([bytes.subarray(offset, offset + length)], {type: 'image/gif'});
+            next.set(key, {layout, target, width, height, gif});
+            offset += length;
+        }
+        if (offset !== bytes.length) throw new Error('清单长度不匹配。');
+        if (batch.size && !window.confirm('载入清单将替换现有清单，是否继续？')) return;
+        batch = next;
+        renderBatch('已载入 ' + batch.size + ' 个表情。请核对清单后再写入。');
+        $('batch-jump').click();
+    } catch (error) {
+        batchMessage('清单未载入。' + error.message, true);
+    } finally {
+        setBusy(false);
+    }
+};
+
 async function usbRequest(url, options) {
     if (window.oneGDesktopBridge) {
         const bridge = await window.oneGDesktopBridge;
@@ -1459,7 +1658,8 @@ async function refreshUsb(initial = false) {
 
 async function usbJob(action, file) {
     const selector = $('usb-device');
-    if (busy || !selector.value) return;
+    const multiple = action === 'flash-batch';
+    if (busy || !selector.value || (multiple && !batch.size)) return;
     const serial = selector.value;
     const target = $('usb-target').value;
     const layout = usbLayout();
@@ -1467,31 +1667,38 @@ async function usbJob(action, file) {
     const size = deviceSize(screen);
     const port = selector.selectedOptions[0].textContent;
     const labels = {
+        'flash-batch': '即将备份原资源，一次写入清单中的 ' + batch.size + ' 个表情。\n' +
+            [...batch.values()].slice(0, 8).map(batchLabel).join('\n') +
+            (batch.size > 8 ? '\n其余 ' + (batch.size - 8) + ' 个见清单' : '') + '\n只更新清单中的项目',
         flash: `替换${layoutName(layout)}表情 ${target}，画面 ${screen.width} × ${screen.height}，缩放 ${framing.scale}%\n设备用 GIF ${size.width} × ${size.height}`,
         restore: '恢复上一次资源备份',
         backup: '读取并保存整套资源',
         'flash-assets': `烧写整套资源 ${file?.name ?? ''}。请确认 BIN 与设备固件匹配`,
     };
-    if (file && (!file.size || file.size > 0x980000)) {
+    if (file && (!file.size || file.size > ASSET_CAPACITY)) {
         setUsbStatus('文件为空或超过资源分区容量。', true);
         return;
     }
     if (!window.confirm(`设备 ${port}\n${labels[action]}，完成后设备会重启。`)) return;
-    const query = new URLSearchParams({serial, target});
+    const query = new URLSearchParams(multiple ? {serial} : {serial, target});
     if (action === 'flash') query.set('layout', layout);
     setBusy(true);
     try {
-        let body = file;
+        let body = multiple ? batchBlob() : file;
         if (action === 'flash') {
             body = await encodeGif({...state}, screen, progress =>
                 setUsbStatus('正在生成设备兼容 GIF… ' + progress + '%'), true);
         }
+        setUsbStatus('正在提交 USB 任务，请保持连接…');
         const {id} = await usbRequest('/api/' + action + '?' + query, {method: 'POST', body});
         while (true) {
             const job = await usbRequest('/api/status');
             if (job.id !== id) throw new Error('USB 任务已变化，请检查设备。');
             setUsbStatus(job.running ? job.message + ' ' + job.percent + '%' : job.message, job.error);
             if (!job.running) {
+                if (multiple && !job.error) {
+                    $('batch-hint').textContent = '清单已同步。保留清单可写到其他设备，或点「清空」开始下一组。';
+                }
                 if (action === 'backup' && !job.error) {
                     const image = await usbRequest('/api/backup-file?id=' + id);
                     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
@@ -1511,6 +1718,7 @@ async function usbJob(action, file) {
 $('usb-device').addEventListener('change', updateUsbButtons);
 $('usb-refresh').addEventListener('click', () => refreshUsb());
 $('usb-flash').addEventListener('click', () => usbJob('flash'));
+$('usb-flash-batch').addEventListener('click', () => usbJob('flash-batch'));
 $('usb-restore').addEventListener('click', () => usbJob('restore'));
 $('usb-backup').addEventListener('click', () => usbJob('backup'));
 $('usb-flash-assets').addEventListener('click', () => $('assets-file').click());

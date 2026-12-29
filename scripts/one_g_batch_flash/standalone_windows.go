@@ -26,7 +26,7 @@ func unpackPortableZip(root string) error {
 		return err
 	}
 	for _, entry := range reader.File {
-		name, ok := strings.CutPrefix(entry.Name, "ONE-G-USB-Batch/")
+		name, ok := strings.CutPrefix(entry.Name, bundlePrefix)
 		if !ok {
 			return fmt.Errorf("工具包路径无效：%s", entry.Name)
 		}

@@ -13,6 +13,8 @@ import (
 	"unsafe"
 )
 
+const bundlePrefix = "ONE-G-USB-Batch/"
+
 // Set by the single-file build to unpack its bundled runtime and firmware.
 var extractBundle func(string) error
 

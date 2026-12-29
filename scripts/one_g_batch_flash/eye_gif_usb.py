@@ -35,7 +35,9 @@ LAYOUT_MARKERS = {"single": b"1", "dual": b"0"}  # one eye per panel vs two on a
 FLASH_BAUD = 460800
 DEFAULT_BACKUP_DIR = Path.home() / ".local/state/one-g-eye-gif/backups"
 LEGACY_BACKUP_DIR = Path.home() / ".local/state/ruio-eye-gif/backups"
-USB_ACTIONS = ("flash", "restore", "backup", "flash-assets")
+USB_ACTIONS = ("flash", "flash-batch", "restore", "backup", "flash-assets")
+BATCH_MAGIC = b"ONEG-EYES-1\n"
+BATCH_HEADER_LIMIT = 8192
 
 
 @dataclass(frozen=True)
@@ -145,16 +147,76 @@ def expression_prefix(assets, layout):
     return b"cat_eye_" if marker.data == LAYOUT_MARKERS[layout] else b"alt_cat_eye_"
 
 
+@dataclass(frozen=True)
+class Replacement:
+    layout: str
+    target: str
+    gif: bytes
+
+
+def decode_batch(data):
+    """Parse one bounded manifest followed by the unmodified, device-sized GIFs."""
+    if not data or len(data) > ASSETS_CAPACITY or not data.startswith(BATCH_MAGIC):
+        raise ValueError("表情清单无效或超过资源分区容量。")
+    start = len(BATCH_MAGIC)
+    end = data.find(b"\n", start, start + BATCH_HEADER_LIMIT + 1)
+    if end < 0:
+        raise ValueError("缺少表情清单目录。")
+    try:
+        manifest = json.loads(data[start:end].decode("utf-8"))
+    except (ValueError, RecursionError) as error:
+        raise ValueError("无法读取表情清单目录。") from error
+    if not isinstance(manifest, list) or not 1 <= len(manifest) <= 128:
+        raise ValueError("表情清单为空或条目过多。")
+    offset = end + 1
+    seen = set()
+    edits = []
+    for row in manifest:
+        if not isinstance(row, list) or len(row) != 3:
+            raise ValueError("表情清单条目无效。")
+        layout, target, length = row
+        if (not isinstance(layout, str) or layout not in LAYOUT_MARKERS or
+                not isinstance(target, str) or not re.fullmatch(r"[a-z]{1,18}", target) or
+                type(length) is not int or length <= 0 or offset + length > len(data)):
+            raise ValueError("表情清单的屏幕、目标或文件长度无效。")
+        if (layout, target) in seen:
+            raise ValueError(f"清单中存在重复表情 {target}。")
+        seen.add((layout, target))
+        gif = data[offset:offset + length]
+        validate_gif(gif)
+        edits.append(Replacement(layout, target, gif))
+        offset += length
+    if offset != len(data):
+        raise ValueError("表情清单长度不匹配。")
+    return tuple(edits)
+
+
+def replace_expressions(image, edits):
+    """Resolve every target in memory before touching the backup or the flash."""
+    assets = unpack_assets(image)
+    destinations = set()
+    changed = False
+    for edit in edits:
+        prefix = expression_prefix(assets, edit.layout)
+        name = prefix + edit.target.encode("ascii") + b".gif"
+        if prefix + b"neutral.gif" not in assets or name not in assets:
+            raise ValueError(f"所选布局没有 {edit.target} 表情，请核对屏幕数量和猫眼资源包。")
+        # Older firmware can map both screen choices to just one bank.
+        if name in destinations:
+            raise ValueError(f"设备中 {edit.target} 对应同一文件，请只保留一种屏幕布局。")
+        destinations.add(name)
+        previous = assets[name]
+        if previous.data != edit.gif:
+            assets[name] = Asset(name, edit.gif, previous.width, previous.height)
+            changed = True
+    if not changed:
+        return image
+    return pack_assets(assets)
+
+
 def replace_expression(image, target, gif, layout=""):
     validate_gif(gif)
-    assets = unpack_assets(image)
-    prefix = expression_prefix(assets, layout)
-    name = prefix + target.encode("ascii") + b".gif"
-    if prefix + b"neutral.gif" not in assets or name not in assets:
-        raise ValueError("所选布局中没有对应的猫眼 GIF。请检查设备屏幕数量和 V2.1 动态猫眼资源包。")
-    previous = assets[name]
-    assets[name] = Asset(name, gif, previous.width, previous.height)
-    return pack_assets(assets)
+    return replace_expressions(image, (Replacement(layout, target, gif),))
 
 
 def read_assets(stub, report):
@@ -259,11 +321,14 @@ def run_usb_action(device, action, target, data, backup_dir, report, layout=""):
                 report("校验备份…", 94)
                 if stub.flash_md5sum(ASSETS_OFFSET, len(exported)) != hashlib.md5(exported).hexdigest():
                     raise ValueError("备份回读校验失败。")
-            elif action == "flash":
+            elif action in ("flash", "flash-batch"):
                 original = read_assets(stub, report)
-                image = replace_expression(original, target, data, layout)
+                report("合并表情并检查资源容量…", 58)
+                image = (replace_expressions(original, data) if action == "flash-batch"
+                         else replace_expression(original, target, data, layout))
                 if image == original:
                     return "表情与设备中的文件相同。", None
+                report("备份原有资源…", 60)
                 save_backup(backup, original)
             elif action == "flash-assets":
                 # A damaged assets partition can be recovered from an exported BIN.
@@ -290,6 +355,7 @@ def run_usb_action(device, action, target, data, backup_dir, report, layout=""):
     result = {
         "backup": "整套资源已读取并通过校验。",
         "flash": "表情已写入并通过校验。",
+        "flash-batch": f"清单中的 {len(data)} 个表情已写入并通过校验。" if action == "flash-batch" else "",
         "restore": "备份已恢复并通过校验。",
         "flash-assets": "整套资源已烧写并通过校验。",
     }[action]
@@ -332,6 +398,8 @@ class FlashJobs:
             if not re.fullmatch(r"[a-z]{1,18}", target) or not data or len(data) > ASSETS_CAPACITY:
                 raise ValueError("表情目标或文件大小无效。")
             validate_gif(data)
+        elif action == "flash-batch":
+            data = decode_batch(data)
         elif action == "flash-assets":
             asset_manifest(data or b"")
         device = scan_devices().get(serial)
@@ -422,7 +490,7 @@ class EditorHandler(BaseHTTPRequestHandler):
             self.connection.settimeout(10)
             length = int(self.headers.get("Content-Length", "0"))
             data = None
-            if action in ("flash", "flash-assets"):
+            if action in ("flash", "flash-batch", "flash-assets"):
                 if not 0 < length <= ASSETS_CAPACITY:
                     raise ValueError("文件大小超过资源分区容量或文件为空。")
                 data = self.rfile.read(length)

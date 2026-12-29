@@ -1,9 +1,13 @@
 """Offline tests for V2.1 cat-eye GIF sizes and the two resource layouts."""
 from pathlib import Path
+import json
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from contextlib import nullcontext
 import struct
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import eye_gif_usb as usb  # noqa: E402
@@ -26,7 +30,56 @@ def assets(marker=b"1", alternate=True):
     return {key: usb.Asset(key, value, 0, 0) for key, value in entries.items()}
 
 
+def bundle(*edits):
+    header = [[layout, target, len(data)] for layout, target, data in edits]
+    return usb.BATCH_MAGIC + json.dumps(header).encode() + b"\n" + b"".join(e[2] for e in edits)
+
+
 class EyeGifTests(unittest.TestCase):
+    def test_one_batch_preserves_both_layouts_and_one_backup(self):
+        original = usb.pack_assets(assets())
+        edits = usb.decode_batch(bundle(("dual", "happy", gif()), ("single", "neutral", gif(160, 160))))
+        chip = Mock(IS_STUB=True)
+        device = SimpleNamespace(serial="AABBCCDDEEFF")
+        with TemporaryDirectory() as path, patch.dict(sys.modules, esptool=SimpleNamespace(
+                __version__=usb.ESPTOOL_VERSION)), patch.object(usb, "connect_usb", return_value=nullcontext(
+                (chip, None))) as connect, patch.object(usb, "verify_usb_target"), patch.object(
+                usb, "validate_partition_table"), patch.object(usb, "read_assets", return_value=original) as read, \
+                patch.object(usb, "write_assets") as write:
+            message, _ = usb.run_usb_action(device, "flash-batch", "", edits, Path(path), Mock())
+            self.assertIn("2 个表情", message)
+            for func in [read, write, connect, chip.watchdog_reset]:
+                func.assert_called_once()
+            updated = write.call_args.args[1]
+            after = usb.unpack_assets(updated)
+            self.assertEqual(after[b"alt_cat_eye_happy.gif"].data, gif())
+            self.assertEqual(after[b"cat_eye_neutral.gif"].data, gif(160, 160))
+            self.assertEqual([name for name, a in assets().items() if a != after[name]],
+                             [b"cat_eye_neutral.gif", b"alt_cat_eye_happy.gif"])
+            self.assertEqual((Path(path)/(device.serial+".bin")).read_bytes(), original)
+            self.assertEqual(usb.replace_expressions(updated, edits), updated)
+            bad = usb.decode_batch(bundle(("dual", "happy", gif()), ("single", "missing", gif())))
+            with self.assertRaises(ValueError), patch.object(usb, "save_backup") as save:
+                usb.run_usb_action(device, "flash-batch", "", bad, Path(path), Mock())
+            save.assert_not_called()
+            write.assert_called_once()
+
+    @patch.object(usb, "scan_devices")
+    def test_batch_rejected_before_discovery(self, scan):
+        a = ("dual", "happy", gif())
+        for invalid in (bundle(), bundle(a, a), bundle(a)[:-1], bundle(a)+b"tail",
+                        bundle(a, ("single", "happy", gif()[:-3])), bundle(("other","happy",gif()))):
+            with self.assertRaises(ValueError):
+                usb.FlashJobs(Path(".")).start_job("flash-batch", "mock", data=invalid)
+        scan.assert_not_called()
+        both = usb.decode_batch(bundle(a, ("single", "happy", gif())))
+        with self.assertRaises(ValueError):
+            usb.replace_expressions(usb.pack_assets(assets(None, False)), both)
+        with self.assertRaises(ValueError):
+            original = usb.pack_assets(assets())
+            with patch.object(usb, "ASSETS_CAPACITY", len(original)):
+                usb.replace_expressions(original, both)
+
     def test_allowed_sizes_and_frame_bounds(self):
         for w, h in [(160, 160), (213, 160), (160, 213)]:
             with self.subTest(width=w, height=h):

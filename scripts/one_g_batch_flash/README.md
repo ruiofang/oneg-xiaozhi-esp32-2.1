@@ -1,6 +1,6 @@
 # ONE-G S3CAM V2.1 USB 批量烧录
 
-单独制作或更换动态猫眼 GIF 可用 [桌面应用](eye_gif_desktop.md) 或 [浏览器与 USB 启动器](eye_gif_usb.md)。支持缩放留黑、位置微调和 ST7789 横屏。
+单独制作或更换动态猫眼 GIF 可用 [桌面应用](eye_gif_desktop.md) 或 [浏览器与 USB 启动器](eye_gif_usb.md)。支持缩放留黑、位置微调、ST7789 横屏和表情清单一次写入。
 
 适用板型为 **ONE-G S3CAM 4G V2.1（ESP32-S3，16 MB Flash）**。使用板子的原生 USB-C 下载口，支持给空白板写入完整固件，也支持给同分区布局的设备更新。
 
@@ -51,10 +51,13 @@ bash scripts/one_g_batch_flash/start.sh --firmware releases/ota/xiaozhi-v2.1.2.b
 
 将新版整理为 `ONE-G-GIF-v主版.次版.修订版` 目录，内含 `Windows-x64/ONE-G-GIF`、`Linux-x86_64/ONE-G-GIF` 和 `ONE-G-GIF-USB`。三份编辑器 HTML 应一致，标题中的版本号与目录名一致。新版目录与 `DIY_TOOL` 放在同一文件系统中。
 
-在工程根目录执行发布命令。下面以已准备好的 v1.2.1 为例。
+在工程根目录运行以下命令。使用含 PySide6 6.10、PyInstaller 6 和 requirements.txt 的 Python 3.10 环境。Windows 构建另需 Go 及已有的 ONE-G Windows 嵌入式 Python 运行库。发布前将 USB 版的 HTML、eye_gif_usb.py、flash_core.py、requirements.txt 和使用说明放入同级 ONE-G-GIF-USB 文件夹。
 
 ```bash
-python3 scripts/one_g_batch_flash/publish_eye_gif.py build/ONE-G-GIF-v1.2.1
+stage=build/ONE-G-GIF-v1.3.0
+python3 scripts/one_g_batch_flash/build_eye_gif.py "$stage"
+python3 scripts/one_g_batch_flash/build_eye_gif.py "$stage" --windows-runtime "../DIY_TOOL/历史备份/ONE-G-GIF-v1.2.1/Windows-x64/ONE-G-GIF/runtime"
+python3 scripts/one_g_batch_flash/publish_eye_gif.py "$stage"
 ```
 
 脚本会生成三份压缩包及 `SHA256SUMS.txt`。已有压缩包时直接校验，核对包内编辑器后再发布。成功后，`DIY_TOOL` 下版本号更低的 `ONE-G-GIF-vX.Y.Z` 目录自动移入 `DIY_TOOL/历史备份`，同名备份追加序号。其他工具和固件不动。新版已放入 `DIY_TOOL` 时，省略路径即可校验最高版本并归档旧版。可用 `--root` 指定其他交付目录。
