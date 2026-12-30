@@ -13,6 +13,7 @@ struct InputRule {
     int target = 0;       // 1..4 for a positional servo
     int active_deg = 30;
     int rest_deg = 0;
+    int vib_target = 0;   // optional vibration feedback, independent of the main action
 };
 
 struct InputEvents {

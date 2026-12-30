@@ -1,4 +1,5 @@
 #include "custom_wake_word.h"
+#include "afe_sr_config.h"
 #include "audio_service.h"
 #include "system_info.h"
 #include "assets.h"
@@ -116,7 +117,7 @@ bool CustomWakeWord::Initialize(AudioCodec* codec, srmodel_list_t* models_list) 
     }
 
     if (models_ == nullptr || models_->num == -1) {
-        ESP_LOGE(TAG, "Failed to initialize wakenet model");
+        ESP_LOGE(TAG, "Failed to load the MultiNet model list");
         return false;
     }
 
@@ -190,18 +191,13 @@ bool CustomWakeWord::Initialize(AudioCodec* codec, srmodel_list_t* models_list) 
     multinet_->print_active_speech_commands(multinet_model_data_);
     const int refs = codec_->input_reference() ? 1 : 0;
     const bool mixed = codec_->input_microphones_mixed();
-    const int mics = mixed ? 1 : codec_->input_channels() - refs;
     std::string format;
     for (int i = 0; i < codec_->input_channels() - refs; ++i) {
         format += mixed && i > 0 ? 'N' : 'M';
     }
     if (refs) format += 'R';
-    auto* config = afe_config_init(format.c_str(), nullptr, AFE_TYPE_SR, AFE_MODE_HIGH_PERF);
+    auto* config = CreateSrConfigWithoutWakeNet(format.c_str());
     if (!config) return false;
-    config->wakenet_init = false;
-    config->aec_init = refs > 0;
-    config->aec_mode = AEC_MODE_SR_HIGH_PERF;
-    config->se_init = mics > 1;
     // ESP-SR warns that WebRTC NS can reduce command recognition accuracy.
     // Keep AEC and (for arrays) BSS; do not distort short custom words with NS.
     config->ns_init = false;
@@ -209,7 +205,6 @@ bool CustomWakeWord::Initialize(AudioCodec* codec, srmodel_list_t* models_list) 
     config->vad_init = false; // Feed continuously; do not discard short-word onsets.
     config->agc_init = false;
     config->fixed_first_channel = false;
-    config->memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM;
     config = afe_config_check(config);
     ESP_LOGI(TAG, "Custom wake AFE: format=%s, mics=%d, SE=%d, AEC=%d, NS=%d",
         format.c_str(), config->pcm_config.mic_num, config->se_init, config->aec_init, config->ns_init);

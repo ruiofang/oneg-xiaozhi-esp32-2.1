@@ -11,7 +11,8 @@ void check_lights() {
     cfg.channels[1].mode = cfg.channels[2].mode = PortMode::Rgb;
     for (auto& port : cfg.channels) port.light = {255, 128, 0, 0, 60, 0};
     cfg.channels[2].light = {255, 128, 0, 45, 16, 2};
-    Json old(cJSON_Parse(SerializeConfig(cfg, false).get()), cJSON_Delete);
+    // Earlier NVS records used the same named channel fields as the web API.
+    Json old(cJSON_Parse(SerializeConfig(cfg, true).get()), cJSON_Delete);
     cJSON *channels = cJSON_GetObjectItem(old.get(), "channels");
     for (int i = 0; i < 4; ++i) {
         for (auto* key : {"rise_ms", "fall_ms", "on_ms", "off_ms"})
@@ -46,7 +47,7 @@ void check_lights() {
     for (auto pair : {LightTiming{99,500}, {500,30001}, {200,299}}) {
         auto bad = cfg;
         bad.channels[2].light.blink = pair;
-        try { ParseConfig(SerializeConfig(bad,false).get()); assert(false); }
+        try { ParseConfig(SerializeConfig(bad,false).get(),true); assert(false); }
         catch (const std::invalid_argument&) {}
     }
     auto partial = cJSON_GetArrayItem(channels, 0);

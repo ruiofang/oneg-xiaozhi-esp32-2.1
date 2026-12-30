@@ -1,6 +1,6 @@
 # ONE-G 麦克风与 BSS 配置说明
 
-更新日期：2026-09-09。适用于本项目 `one-g-s3cam-4g` 板型。
+**主控固件 V2.1.5** · 2026-12-30 · 适用板型 `one-g-s3cam-4g-v2.1`
 
 ## 1. 两种模式如何选择
 
@@ -72,18 +72,29 @@ AFE 使用 `MNR`，其中 `N` 表示忽略该槽位，并不删除槽位；参�
 
 ## 5. 日志与实机验证
 
-在当前两麦加参考、设备端 AEC 开启的配置下，进入对话应看到以下关键字段之一：
+### 自定义唤醒启动检查
+
+默认日志级别为 WARN。启动时可通过 `Multinet5` 与 `command id:1` 核对模型和已注册识别词。若用户修改过唤醒词，以热点中保存的设置和实际注册结果为准。
+
+V2.1.5 修复了旧版的 `AFE_CONFIG: wakenet model not found` 误告警。ESP-SR 2.2.2 的 `afe_config_init()` 会在返回前检查 SR 默认启用的 WakeNet。现在自定义唤醒和双麦阵列对话先配置输入通道并关闭 WakeNet，再执行检查。其他 AFE 告警仍保留。
+
+若使用 MultiNet5，先在 **固件升级** 页核对运行版本和应用标识，再检查资源包中是否有 `mn5q8_cn`。若设备选择的是 WakeNet 唤醒，仍需安装与该模型匹配的资源。
+
+### 详细日志
+
+以下信息使用 INFO 级别。需要查看时，将编译配置中的默认日志级别改为 INFO，重新编译烧录。两麦加参考、设备端 AEC 开启时，自定义唤醒和对话分别输出以下字段。
 
 ```text
 # 混音兼容模式
+Custom wake AFE: format=MNR, mics=1, SE=0, AEC=1, NS=0
 AFE type=VC, input_format=MNR, mic_num=1, ref_num=1, se_init=0, aec_init=1, wakenet_init=0
 
 # 双麦阵列模式
+Custom wake AFE: format=MMR, mics=2, SE=1, AEC=1, NS=0
 AFE type=SR, input_format=MMR, mic_num=2, ref_num=1, se_init=1, aec_init=1, wakenet_init=0
 ```
 
-唤醒日志中混音模式应为 `MNR, mic_num=1, se_init=0`，阵列模式应为 `MMR, mic_num=2, se_init=1`。
-日志确认配置生效，不等于声学效果已经验证。
+### 实板检查
 
 建议在相同音量、距离、摆放和背景声条件下比较两种模式：
 
@@ -92,14 +103,16 @@ AFE type=SR, input_format=MMR, mic_num=2, ref_num=1, se_init=1, aec_init=1, wake
 3. 设备播放时分别测试不说话是否误打断、说话能否打断，以及输出是否出现明显失真。
 4. 连续进行多次唤醒与对话，观察是否再次出现持续的 `Ringbuffer of AFE(FEED) is full`。
 
-当前验证范围：两种模式相关源文件编译检查通过；单麦接法、BSS 提升幅度、CPU/内存开销及回声效果尚未完成实机对比验证。
+V2.1.5 已通过主控编译和 Xtensa 模拟器配置对照。使用项目的 ESP-SR 库，在设备端 AEC 开启和关闭时各检查 12 种唤醒及对话配置。每组的 WakeNet 误告警均从 8 次降至 0 次。无麦克风、缺少 AEC 参考和启用 WakeNet 时缺少模型的对照用例仍能输出诊断。实际唤醒率、BSS 效果和资源开销需上板测量。
 
 ## 6. 实现位置
 
 - `main/Kconfig.projbuild`：`ONE_G_DUAL_MIC_ARRAY` 开关，默认关闭。
 - `main/audio/codecs/box_audio_codec.cc/h`：通道重排、混音或独立双麦输出。
 - `main/audio/audio_codec.h`：向上层报告输入是否已经混音。
-- `main/audio/wake_words/afe_wake_word.cc`：按实际输入选择唤醒通道及 SE。
+- `main/audio/afe_sr_config.h` 在首次校验前配置无需 WakeNet 的 SR 前端。
+- `main/audio/wake_words/custom_wake_word.cc` 将 AFE 输出送给 MultiNet 识别自定义词。
+- `main/audio/wake_words/afe_wake_word.cc` 负责使用 WakeNet 模型的独立唤醒路径。
 - `main/audio/processors/afe_audio_processor.cc`：选择通话 SR/VC、通道格式及 SE。
 
 ## 7. 自定义唤醒词的模型配置
@@ -115,12 +128,14 @@ AFE type=SR, input_format=MMR, mic_num=2, ref_num=1, se_init=1, aec_init=1, wake
 ```text
 CONFIG_USE_CUSTOM_WAKE_WORD=y
 CONFIG_SR_MN_CN_MULTINET5_RECOGNITION_QUANT8=y
+CONFIG_CUSTOM_WAKE_WORD="ni hao wan ji"
+CONFIG_CUSTOM_WAKE_WORD_DISPLAY="你好万机"
+CONFIG_CUSTOM_WAKE_WORD_THRESHOLD=20
 ```
 
-与当前 21 个动态眼 GIF、字体一起打包，验证生成资源镜像为 8,146,748 字节，
-当前分区已调整为每个 APP 约 3.2 MiB（按 64 KiB 向下对齐为 3.1875 MiB）、
-assets 9.5 MiB（9,961,472 字节）。以上资源包剩余约 1.73 MiB；
-更换更大模型或增加素材后需要重新检查镜像大小。
+`CONFIG_CUSTOM_WAKE_WORD_THRESHOLD=20` 对应识别阈值 0.20。它控制待机唤醒，播放时的上行音量由 `CONFIG_ONE_G_VOICE_INTERRUPT_SENSITIVITY` 单独控制。
+
+本次 V2.1.5 构建的 `build/generated_assets.bin` 为 7,100,307 字节，与升级前的资源镜像一致。更换模型、字体或表情后需重新核对资源镜像大小。
 
 16 MiB Flash 的 `partitions/v2/16m.csv` 当前布局：
 
@@ -146,12 +161,10 @@ NVS 的地址与大小保持不变，无需为此次调整执行整片擦除。
 每累计处理约 10 秒音频，输出 `MultiNet input (AFE): rms=... peak=... clipped=...%`：
 RMS 表示前端处理后的平均能量水平，peak 是峰值，clipped 是接近 16 位满量程的样本比例。
 这些数据用于排查静音、弱信号和输出削顶，不能代替原始音频录音；AFE 前已发生的失真不一定会反映在输出削顶比例中。
-当前仅完成编译检查，接入 AFE 后的唤醒成功率、误触发率及资源开销需实机验证。
 
 ### 自定义 AFE 栈溢出修复
 
 实机日志确认接入 AFE 后出现 `A stack overflow in task audio_input`，导致循环重启。
 启用自定义唤醒时，`audio_input` 栈从原来的 4/6 KiB 调整为 16 KiB，
 并每 10 秒记录 `audio_input minimum free stack: ... bytes`，用于验证实际栈余量。
-本次改动已做源文件编译检查；需完整编译下载后连续测试启动、唤醒、对话及返回待机，
-确认无栈溢出，并观察最小剩余栈是否仍有充足余量。
+实板验证时连续测试启动、唤醒、对话及返回待机，确认无栈溢出，并观察最小剩余栈是否仍有充足余量。

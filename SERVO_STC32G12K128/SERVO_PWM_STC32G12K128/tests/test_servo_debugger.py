@@ -263,6 +263,21 @@ class ServoDebuggerTest(unittest.TestCase):
         self.window.apply_button.click()
         self.assertEqual(self.request(), dict(id=9, cmd="set", ch3_us=1502, enable_mask=4))
 
+    def test_vibration_reserved(self):
+        self.pwm(enable_mask=0)
+        self.assertFalse(self.window.mode_boxes[0].model().item(4).isEnabled())
+        self.window.scan_button.click()
+        self.respond(app="ONE-G-STC32G12K128", build="20261229-vib1")
+        self.respond(rgb_mask=0,input_mask=0,spin_mask=0,vib_mask=1,levels=0,enable_mask=0)
+        self.pwm(enable_mask=0)
+        self.assertEqual(self.window.mode_boxes[0].currentIndex(),4)
+        self.assertFalse(self.window.pulses[0].isEnabled())
+        self.window.vib_buttons[0].click()
+        self.assertEqual(self.request()["cmd"],"vibrate")
+        self.assertEqual(self.request()["channel"],1)
+        self.respond(channel=1,ms=200)
+        self.assertIn("200 ms",self.window.status.text())
+
     def test_light_readback_off_and_edit(self):
         self.configure_mixed()
         window = self.window

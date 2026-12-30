@@ -10,6 +10,14 @@ const { chromium } = require('playwright');
 const build = process.env.BUILD_DIR || path.resolve(__dirname, '../../../../build');
 const embedded = name => fs.readFileSync(path.join(build, 'one_g_wifi_portal', name));
 const app = fs.readFileSync(path.join(build, 'xiaozhi.bin'));
+// Read esp_app_desc_t from the candidate image, so the simulated device and
+// the upgrade confirmation always report the version that was actually built.
+assert.equal(app.readUInt32LE(32), 0xabcd5432);
+const appVersion = app.subarray(48, 80).toString('utf8').split('\0')[0];
+const appHash = app.subarray(176, 208).toString('hex');
+assert(appVersion && appVersion === JSON.parse(fs.readFileSync(path.join(build, 'project_description.json'), 'utf8')).project_version,
+       'Firmware version must match the configured project version');
+const firmwareLabel = '当前运行版本 ' + appVersion + ' · 应用标识 ' + appHash.slice(0, 8);
 const portal = embedded('one_g_provisioning.html');
 const control = embedded('one_g_control.html.gz');
 assert(app.includes(portal) && app.includes(control), 'Rebuild firmware before testing the pages');
@@ -54,7 +62,7 @@ async function setup(browser, transport) {
         case '/scan': return reply(post ? { success: true } : {
             scanning: false, support_5g: false, aps: [{ ssid: '客厅 Wi-Fi', rssi: -35, authmode: 3 }],
         });
-        case '/firmware/status': return reply({ phase: 'idle', running: { version: '2.1.4', elf_sha256: app.subarray(176,208).toString('hex') } });
+        case '/firmware/status': return reply({ phase: 'idle', running: { version: appVersion, elf_sha256: appHash } });
         case '/advanced/config': return reply({ ota_auto: false });
         case '/hardware/config':
             return reply({ panel: 0, modem, dual_screen: false, layout_available: true, doll_available: !modem });
@@ -62,9 +70,13 @@ async function setup(browser, transport) {
         case '/doll/port': {
             assert(post && !modem);
             const data = req.postDataJSON();
+            if (data.action === 'foil') return reply({ok:true,ready:true,down:false,baseline:10000,count:10050,presses:3});
+            if (data.mode === 4) return reply({ok:true,channel:data.channel,ms:data.action==='vibrate'?260:0});
             if (data.action === 'probe') {
                 assert.deepEqual(data, { action: 'probe' });
                 if (stc === 'offline') return route.fulfill({ status: 500, body: 'STC 无回复。请检查 H6。' });
+                if (stc === 'vib1') return reply({ ok: true, build: '20261229-vib1', max_effect: 3,
+                    vib_mask: 1, input_mask: 2, rgb_mask: 0, spin_mask: 0, enable_mask: 0, levels: 0, io_events: true });
                 return reply({ ok: true, build: (stc === 'rgb1' ? '20261229-' : '20261228-') + stc, rgb_mask: stc === 'car1' ? 0 : 1,
                                max_effect: stc === 'rgb1' ? 3 : stc === 'car3' ? 2 : 0,
                                input_mask: 0, spin_mask: 0, enable_mask: 0, levels: 0 });
@@ -116,7 +128,7 @@ async function setup(browser, transport) {
     assert(!calls.includes('POST /doll/port'), 'Opening the AP must not query or change the STC');
     await page.click('[aria-controls=firmware-tab]');
     assert(await page.isVisible('#firmware-file'));
-    assert.equal(await page.textContent('#firmware-version'), '当前运行版本 2.1.4 · 应用标识 '+app.subarray(176,180).toString('hex'));
+    assert.equal(await page.textContent('#firmware-version'), firmwareLabel);
     await page.click('[aria-controls=hardware-tab]');
     assert.equal(await page.inputValue('#hardware-uart'), String(modem));
     if (!modem) {
@@ -196,6 +208,48 @@ async function setup(browser, transport) {
             assert.equal(await ch1.locator('[name=effect]').inputValue(), '2');
             stc = 'lost';
             await testLight(/未收到主控/);
+        }
+        if (transport === 'web') {
+            const ch1 = page.locator('.doll-channel').nth(0);
+            const ch2 = page.locator('.doll-channel').nth(1);
+            const foil = page.locator('#foil-card');
+            await foil.locator('summary').click();
+            assert.equal(await page.inputValue('#foil-mode'),'0');
+            await page.selectOption('#foil-mode','1');
+            assert(await page.isDisabled('#foil-read'));
+            await page.fill('#foil-threshold','2.1');
+            await ch1.locator('summary').click();
+            await ch1.locator('[name=mode]').selectOption('4');
+            await ch1.locator('[name=vib_ms]').fill('260');
+            await ch2.locator('summary').click();
+            await ch2.locator('[name=mode]').selectOption('2');
+            for (const p of [foil, ch2]) {
+                await p.locator('[name=vib_target]').selectOption('1');
+                assert(await p.locator('[name=io_target] option').nth(1).isDisabled());
+            }
+            await foil.locator('[name=io_action]').selectOption('5');
+            const restart=page.waitForResponse('**/reboot');
+            await page.click('#doll-save');
+            await restart;
+            assert.equal(saved.foil.threshold,21);
+            assert.equal(saved.foil.vib_target,1);
+            assert.equal(saved.foil.io_action,5);
+            assert.equal(saved.channels[0].vib_ms,260);
+            assert.equal(saved.channels[1].vib_target,1);
+            stc = 'vib1';
+            await visit();
+            await page.click('#doll-tab-button');
+            await page.click('#stc-check');
+            await page.locator('#stc-check-result').filter({ hasText: /20261229-vib1.*CH1 震动、CH2 输入.*设置一致/ }).waitFor();
+            await foil.locator('summary').click();
+            await page.click('#foil-read');
+            await page.locator('#foil-result').filter({hasText:/累计 3 次.*0.5%/}).waitFor();
+            await ch1.locator('summary').click();
+            await ch1.getByText('试震一次',{exact:true}).click();
+            await ch1.locator('.port-result').filter({hasText:/260 ms/}).waitFor();
+            await ch1.getByText('停止震动',{exact:true}).click();
+            await ch1.locator('.port-result').filter({hasText:'已停止'}).waitFor();
+            if(process.env.SENSOR_SHOT) await foil.screenshot({path:path.join(process.env.SENSOR_SHOT,'foil.png')});
         }
         await page.click('#remote-settings summary');
         assert.equal(await page.isChecked('#remote-ble'), transport === 'ble');
@@ -311,6 +365,7 @@ async function drivePortal(browser) {
         }))};
     const calls = [];
     let fault = false, armDelay = 0, scanning = false, scanPolls = 0;
+    let saveError = '', reboots = 0;
     await page.route('**/*', async route => {
         const req = route.request(), path = new URL(req.url()).pathname;
         if (path === '/') return route.fulfill({body: portal, contentType: 'text/html; charset=utf-8'});
@@ -320,9 +375,11 @@ async function drivePortal(browser) {
         }
         if (path === '/doll/config') {
             if (req.method() !== 'POST') return route.fulfill({json: config});
+            if (saveError) return route.fulfill({status: 500, body: saveError});
             config = {...config, ...req.postDataJSON()};
             return route.fulfill({json: {success: true}});
         }
+        if (path === '/reboot') ++reboots;
         if (path === '/doll/drive') {
             const data = req.postDataJSON();
             calls.push(data);
@@ -500,15 +557,53 @@ async function drivePortal(browser) {
     await go('#drive');
     assert(await page.isVisible('#wifiForm'));
     assert(!await page.isVisible('#drive-tab-button'));
+
+    // Reproduce a two-wheel build with touch feedback and a rainbow strip.
+    // A failed write must keep the form editable without initiating a reboot.
+    await page.click('#doll-tab-button');
+    await page.check('#car-mode');
+    await page.click('#car-two');
+    for (const [n, mode] of [[3, '4'], [4, '1']]) {
+        await panel(n).locator('summary').click();
+        await field(n, 'mode').selectOption(mode);
+    }
+    await field(4, 'effect').selectOption('1');
+    await field(4, 'led_count').fill('60');
+    await field(4, 'brightness').fill('30');
+    await page.click('#foil-card summary');
+    await page.selectOption('#foil-mode', '1');
+    await page.fill('#foil-threshold', '1.5');
+    await page.selectOption('#foil-rule [name=io_action]', '0');
+    await page.selectOption('#foil-rule [name=vib_target]', '3');
+    const before = reboots;
+    saveError = '主控配置区可用空间不足（0x1105）';
+    await page.click('#doll-save');
+    await page.locator('#doll-status').filter({hasText: saveError}).waitFor();
+    assert.equal(reboots, before);
+    assert(await page.isEnabled('#doll-save'));
+    assert.equal(await page.inputValue('#foil-rule [name=vib_target]'), '3');
+    saveError = '';
+    await save();
+    assert.deepEqual(config.channels.map(c => c.mode), [3, 3, 4, 1]);
+    assert.deepEqual(config.channels.slice(0, 2).map(c => c.wheel), [1, 2]);
+    assert.equal(config.foil.threshold, 15);
+    assert.equal(config.foil.io_action, 0);
+    assert.equal(config.foil.vib_target, 3);
+    assert.equal(config.channels[3].brightness, 30);
+    assert.equal(config.channels[3].led_count, 60);
+    assert.equal(config.channels[3].effect, 1);
+    await go();
+    await page.click('#doll-tab-button');
+    assert.equal(await page.inputValue('#foil-rule [name=vib_target]'), '3');
     await page.close();
-    console.log('AP independent driver, lockout, light config, 2/4 wheels and stop passed');
+    console.log('AP driver, lockout, 2/4 wheels, stop, IO1 + CH3 vibration + CH4 RGB save/retry passed');
 }
 
 async function firmwareUpload(browser) {
     // Exercise the AP upload using the actual candidate image. Never send a
     // request to a device. A simulated reboot initially reports the old slot.
     const page = await phone(browser);
-    const target = { version: '2.1.3', address: 0x350000, elf_sha256: app.subarray(176, 208).toString('hex') };
+    const target = { version: appVersion, address: 0x350000, elf_sha256: appHash };
     const status = {
         device_id: 'fixture', phase: 'idle', block_size: 4096, max_size: 0x330000,
         running: { ...target, address: 0x20000, elf_sha256: '0'.repeat(64) },
@@ -562,8 +657,9 @@ async function firmwareUpload(browser) {
     status.running = target;
     await page.reload();
     await page.waitForFunction(() => document.querySelector('#firmware-status').textContent.includes('已确认设备正在运行'));
+    assert.equal(await page.textContent('#firmware-version'), firmwareLabel);
     await page.close();
-    console.log('AP firmware form, retry and restart identity passed', received, 'bytes');
+    console.log('AP firmware form, retry and restart identity passed', received, 'bytes', firmwareLabel);
 }
 
 async function bleErrors(browser) {
@@ -865,6 +961,14 @@ async function remote(browser, ble, modes) {
             await page.click('#show-accessories');
         }
     }
+    if (modes.includes('H')) {
+        await page.getByText('震动一次',{exact:true}).click();
+        await pause(75);
+        assert.equal(commands.at(-1),'H 1 1');
+        await page.getByText('停止震动',{exact:true}).click();
+        await pause(75);
+        assert.equal(commands.at(-1),'H 1 0');
+    }
     if (modes.includes('P')) {
         await page.click('[data-motion=all]');
         await pause(75);
@@ -948,7 +1052,7 @@ async function remote(browser, ble, modes) {
         await drivePortal(browser);
         await bleErrors(browser);
         for (const ble of [false, true]) {
-            for (const modes of ['LRBI', 'PVBI', 'LRRL']) await remote(browser, ble, modes);
+            for (const modes of ['LRBI', 'PVBI', 'LRRL', 'HIII']) await remote(browser, ble, modes);
         }
         assert.deepEqual(errors, []);
     } finally {

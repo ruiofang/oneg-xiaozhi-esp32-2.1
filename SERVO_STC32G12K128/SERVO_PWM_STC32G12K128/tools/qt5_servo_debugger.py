@@ -24,8 +24,8 @@ REQUEST_TIMEOUT = 2.0
 LIVE_INTERVAL_MS = 40
 CHANNELS = ("CH1 / P20 / H2", "CH2 / P21 / H1",
             "CH3 / P22 / H3", "CH4 / P23 / H4")
-MODES = ("定位舵机", "WS2812 灯带", "IO 输入", "360° 连续旋转")
-MODE_KEYS = ("rgb_mask", "input_mask", "spin_mask")
+MODES = ("定位舵机", "WS2812 灯带", "IO 输入", "360° 连续旋转", "震动模块")
+MODE_KEYS = ("rgb_mask", "input_mask", "spin_mask", "vib_mask")
 LIGHT_KEYS = ("r", "g", "b", "count", "brightness")
 LIGHT_EFFECTS = ("单色常亮", "流动彩虹", "呼吸灯", "闪烁灯")
 TIME_KEYS = ("on_ms", "off_ms")
@@ -77,7 +77,7 @@ class ServoDebugger(QMainWindow):
         self.live_pending = {}
         self.modes = None
         self.legacy = False
-        self.spin_supported = False
+        self.spin_supported = self.vib_supported = False
         self.drive_mask = 0
         self.last_levels = None
         self.build_id = ""
@@ -166,8 +166,9 @@ class ServoDebugger(QMainWindow):
         grid = QGridLayout()
         grid.setHorizontalSpacing(14)
         layout.addLayout(grid)
+        self.vib_buttons = []
         self.mode_boxes, self.neutrals, self.mode_labels, self.level_labels = [], [], [], []
-        for column, title in enumerate(("通道 / 引脚 / 接头", "设备实读", "准备设置", "360° 停转点", "输入电平 · 对地开关")):
+        for column, title in enumerate(("通道 / 引脚 / 接头", "设备实读", "准备设置", "360° 停转点", "输入电平 · 对地开关", "震动测试")):
             grid.addWidget(QLabel(title), 0, column)
         for i, name in enumerate(CHANNELS):
             mode = QComboBox()
@@ -179,6 +180,11 @@ class ServoDebugger(QMainWindow):
             level = QLabel("—")
             for col, widget in enumerate((QLabel(name), actual, mode, neutral, level)):
                 grid.addWidget(widget, i + 1, col)
+            vibrate = QPushButton("试震 200 ms")
+            vibrate.clicked.connect(lambda _, channel=i+1: self.send_request(
+                {"cmd":"vibrate", "channel":channel, "ms":200}, "vibration"))
+            grid.addWidget(vibrate, i + 1, 5)
+            self.vib_buttons.append(vibrate)
             self.mode_boxes.append(mode)
             self.neutrals.append(neutral)
             self.mode_labels.append(actual)
@@ -382,6 +388,8 @@ class ServoDebugger(QMainWindow):
             mode = self.mode_boxes[i]
             mode.setEnabled(pwm and has_modes and not self.io_auto.isChecked())
             mode.model().item(3).setEnabled(self.spin_supported)
+            mode.model().item(4).setEnabled(self.vib_supported)
+            self.vib_buttons[i].setEnabled(pwm and has_modes and self.modes[i] == mode.currentIndex() == 4)
             self.neutrals[i].setEnabled(mode.isEnabled() and mode.currentIndex() == 3)
             light = ready and has_modes and self.modes[i] == 1
             self.effects[i].setEnabled(light and self.max_effect >= 2)
@@ -400,7 +408,7 @@ class ServoDebugger(QMainWindow):
     def reset_ports(self):
         self.io_auto.setChecked(False)
         self.legacy = False
-        self.spin_supported = False
+        self.spin_supported = self.vib_supported = False
         self.max_effect = 0
         self.modes = None
         self.last_levels = None
@@ -747,7 +755,9 @@ class ServoDebugger(QMainWindow):
         inputs = number(reply, "input_mask", 0, 15)
         enabled = number(reply, "enable_mask", 0, 15)
         spin = number(reply, "spin_mask", 0, 15) if "spin_mask" in reply else 0
-        if rgb & inputs or spin & (rgb | inputs) or enabled & (rgb | inputs | spin):
+        vib = number(reply, "vib_mask", 0, 15) if "vib_mask" in reply else 0
+        if (rgb & inputs or spin & (rgb | inputs) or vib & (rgb | inputs | spin)
+                or enabled & (rgb | inputs | spin | vib)):
             raise ValueError("回复中的接口模式冲突")
         levels = None if writing else number(reply, "levels", 0, 15)
         if levels is not None and levels & ~inputs:
@@ -755,10 +765,12 @@ class ServoDebugger(QMainWindow):
         if writing or kind == "verify_modes":
             request = self.pending_request if writing else self.mode_request
             check_echo(reply, request, MODE_KEYS)
+            if vib != request.get("vib_mask", 0):
+                raise ValueError("震动模式与要求不一致")
             if spin != request.get("spin_mask", 0):
                 raise ValueError("360° 模式与要求不一致")
         modes = tuple(1 if rgb & (1 << i) else 2 if inputs & (1 << i)
-                      else 3 if spin & (1 << i) else 0 for i in range(4))
+                      else 3 if spin & (1 << i) else 4 if vib & (1 << i) else 0 for i in range(4))
         changed = self.modes != modes
         pwm_changed = self.last_state is not None and self.last_state[1] != enabled
         if kind == "before_modes":
@@ -767,6 +779,7 @@ class ServoDebugger(QMainWindow):
             return {"cmd": "get"}, "before_pwm"
         self.legacy = False
         self.spin_supported = "spin_mask" in reply
+        self.vib_supported = "vib_mask" in reply
         self.modes = modes
         if levels != self.last_levels or changed:
             self.log_line("接口实读  " + "  ·  ".join(
@@ -878,6 +891,10 @@ class ServoDebugger(QMainWindow):
             if kind == "scan" and not self.build_id:
                 self.firmware.setText("固件支持扩展接口，未提供版本号")
             return self.show_ports(reply)
+        if command == "vibrate":
+            check_echo(reply, self.pending_request, ("channel", "ms"))
+            self.status.setText(f"CH{number(reply, 'channel', 1, 4)} 已确认震动指令 · {number(reply, 'ms', 0, 3000)} ms")
+            return None
         if command in ("rgb_get", "rgb_set"):
             return self.show_light(reply)
         return self.show_servo(reply)

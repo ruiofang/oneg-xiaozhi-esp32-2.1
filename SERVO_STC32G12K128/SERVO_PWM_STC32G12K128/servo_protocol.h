@@ -11,7 +11,7 @@
 
 #define SERVO_REQUEST_MAX      192u
 #define SERVO_RESPONSE_MAX     128u
-#define SERVO_BUILD_ID         "20261229-rgb1"
+#define SERVO_BUILD_ID         "20261229-vib1"
 
 #define RGB_MAX_COUNT          60u
 #define RGB_SOLID              0u
@@ -51,6 +51,7 @@ typedef struct {
     volatile unsigned short neutral_us[SERVO_CHANNEL_COUNT];
     /* A new drive may hand off to different channels before the old ones stop. */
     volatile unsigned char release_ticks[SERVO_CHANNEL_COUNT];
+    unsigned char vib_mask;
 } ServoSettings;
 
 #define SERVO_WRITE_PWM  1u
@@ -58,9 +59,14 @@ typedef struct {
 #define SERVO_WRITE_PORTS 3u
 #define SERVO_WRITE_DRIVE 4u
 
+#define SERVO_WRITE_VIB 5u
+#define VIB_MAX_MS 3000u
+#define VIB_MIN_MS 40u
+
 typedef struct {
     unsigned char kind;
-    unsigned char index;  /* zero-based RGB channel */
+    unsigned char index;  /* zero-based RGB or vibration channel */
+    unsigned char ticks;  /* one-shot vibration duration, 0 stops */
 } ServoUpdate;
 
 typedef struct {

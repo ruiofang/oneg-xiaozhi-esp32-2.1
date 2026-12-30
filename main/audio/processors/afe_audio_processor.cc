@@ -1,4 +1,5 @@
 #include "afe_audio_processor.h"
+#include "afe_sr_config.h"
 #include <esp_log.h>
 
 #define PROCESSOR_RUNNING 0x01
@@ -57,13 +58,16 @@ void AfeAudioProcessor::Initialize(AudioCodec* codec, int frame_duration_ms, srm
     
     // VC selects only the first microphone. SR supports array enhancement
     // and combines both microphones into the mono stream sent to the server.
-    afe_config_t* afe_config = afe_config_init(input_format.c_str(), NULL,
-        multi_mic ? AFE_TYPE_SR : AFE_TYPE_VC, AFE_MODE_HIGH_PERF);
+    auto* afe_config = multi_mic
+        ? CreateSrConfigWithoutWakeNet(input_format.c_str())
+        : afe_config_init(input_format.c_str(), nullptr, AFE_TYPE_VC, AFE_MODE_HIGH_PERF);
+    if (!afe_config) {
+        ESP_LOGE(TAG, "Failed to configure voice AFE for %s", input_format.c_str());
+        return;
+    }
     afe_config->aec_mode = multi_mic ? AEC_MODE_SR_HIGH_PERF : AEC_MODE_VOIP_HIGH_PERF;
     afe_config->aec_filter_length = 8; // 更长的滤波器，改善高音量非线性回声消除
     afe_config->se_init = multi_mic;
-    // Wake-word detection is handled by the separate AfeWakeWord pipeline.
-    afe_config->wakenet_init = false;
     afe_config->fixed_first_channel = false;
     afe_config->vad_mode = VAD_MODE_0;
     afe_config->vad_min_noise_ms = 100;
@@ -105,7 +109,12 @@ void AfeAudioProcessor::Initialize(AudioCodec* codec, int frame_duration_ms, srm
         afe_config->pcm_config.mic_num, afe_config->pcm_config.ref_num,
         afe_config->se_init, afe_config->aec_init, afe_config->wakenet_init);
     afe_iface_ = const_cast<esp_afe_sr_iface_t*>(esp_afe_handle_from_config(afe_config));
-    afe_data_ = afe_iface_->create_from_config(afe_config);
+    if (afe_iface_) afe_data_ = afe_iface_->create_from_config(afe_config);
+    afe_config_free(afe_config);
+    if (!afe_data_) {
+        ESP_LOGE(TAG, "Failed to create voice AFE");
+        return;
+    }
     
     xTaskCreate([](void* arg) {
         auto this_ = (AfeAudioProcessor*)arg;

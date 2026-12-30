@@ -20,7 +20,7 @@ NUS = '6e400001-b5a3-f393-e0a9-e50e24dcca9e'
 RX = NUS.replace('0001-', '0002-')
 TX = NUS.replace('0001-', '0003-')
 NAME = re.compile(r'ONE-G-[A-F0-9]{4}')
-CFG = re.compile(r'CFG [PLRVBI]{4} (0|[1-9][0-9]?|100)')
+CFG = re.compile(r'CFG [PLRVBIH]{4} (0|[1-9][0-9]?|100)')
 PIN = re.compile(r'[1-9][0-9]{5}')
 
 
@@ -268,7 +268,7 @@ class Radio:
         if not re.fullmatch(r'[A-Za-z0-9 -]{1,20}', command):
             raise ConnectionProblem('指令格式错误')
         op = command.split(' ',1)[0]
-        if op not in ('CFG','S','D','V','M','I','A','L','T','SPEED'):
+        if op not in ('CFG','S','D','V','M','H','I','A','L','T','SPEED'):
             raise ConnectionProblem('不支持这条指令')
         expected = 'OK '+(command if op == 'SPEED' else op)
         def accepts(text):

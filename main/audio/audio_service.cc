@@ -519,6 +519,7 @@ void AudioService::EnableVoiceProcessing(bool enable) {
     if (enable) {
         if (!audio_processor_initialized_) {
             audio_processor_->Initialize(codec_, OPUS_FRAME_DURATION_MS, models_list_);
+            if (audio_processor_->GetFeedSize() == 0) return;
             audio_processor_initialized_ = true;
         }
 
@@ -550,6 +551,7 @@ void AudioService::EnableDeviceAec(bool enable) {
     ESP_LOGI(TAG, "%s device AEC", enable ? "Enabling" : "Disabling");
     if (!audio_processor_initialized_) {
         audio_processor_->Initialize(codec_, OPUS_FRAME_DURATION_MS, models_list_);
+        if (audio_processor_->GetFeedSize() == 0) return;
         audio_processor_initialized_ = true;
     }
 

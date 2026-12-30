@@ -1,6 +1,7 @@
 #include "sdkconfig.h"
 
 #include "one_g_servo.h"
+#include "one_g_foil.h"
 #include "one_g_control.h"
 #include <charconv>
 #include "one_g_servo_config.h"
@@ -90,6 +91,8 @@ int PulseToAngle(const ServoChannel& channel, int pulse) {
 std::mutex uart_mutex;
 struct DriveExpired {};
 InputEvents input_events;
+std::atomic<bool> foil_pending{false};
+bool monitor_uart = false;
 std::atomic<bool> input_pending{false};
 std::atomic<bool> input_queued{false};
 std::atomic<bool> actions_enabled{false};
@@ -270,11 +273,17 @@ cJSON* SendRequest(const ServoValues* values = nullptr) {
     return reply.release();
 }
 
+int VibrationMask(const Json& reply) {
+    return cJSON_HasObjectItem(reply.get(), "vib_mask") ? CheckField(reply, "vib_mask", 0, kMaxMask) : 0;
+}
+
 void ApplyModes(const DollConfig& config) {
     const int rgb = ModeMask(config, PortMode::Rgb);
     const int inputs = ModeMask(config, PortMode::Input);
     const int spin = ModeMask(config, PortMode::Spin);
+    const int vib = ModeMask(config, PortMode::Vibration);
     auto fields = Field("rgb_mask", rgb) + Field("input_mask", inputs);
+    if (vib) fields += Field("vib_mask", vib);  // older STC firmware rejects unknown keys
     if (spin) {
         fields += Field("spin_mask", spin);
         for (size_t i = 0; i < kChannels; ++i) {
@@ -287,7 +296,8 @@ void ApplyModes(const DollConfig& config) {
     if (spin || cJSON_HasObjectItem(reply.get(), "spin_mask")) {
         CheckField(reply, "spin_mask", 0, kMaxMask, spin);
     }
-    if (CheckField(reply, "enable_mask", 0, kMaxMask) & (rgb | inputs | spin)) {
+    if (VibrationMask(reply) != vib) throw BoardError("震动模式未确认，请升级 STC 到 vib1 或更新版。");
+    if (CheckField(reply, "enable_mask", 0, kMaxMask) & (rgb | inputs | spin | vib)) {
         throw std::runtime_error("Positional PWM still enabled on a reserved port");
     }
 }
@@ -295,15 +305,18 @@ void ApplyModes(const DollConfig& config) {
 Json EnsureModes(const DollConfig& config) {
     auto reply = Exchange("ports_get");
     const int spin = ModeMask(config, PortMode::Spin);
+    const int vib = ModeMask(config, PortMode::Vibration);
     const bool has_spin = cJSON_HasObjectItem(reply.get(), "spin_mask");
     if (CheckField(reply, "rgb_mask", 0, kMaxMask) != ModeMask(config, PortMode::Rgb) ||
         CheckField(reply, "input_mask", 0, kMaxMask) != ModeMask(config, PortMode::Input) ||
+        VibrationMask(reply) != vib ||
         (has_spin ? CheckField(reply, "spin_mask", 0, kMaxMask) : 0) != spin) {
         ApplyModes(config);
         reply = Exchange("ports_get");
         CheckField(reply, "rgb_mask", 0, kMaxMask, ModeMask(config, PortMode::Rgb));
         CheckField(reply, "input_mask", 0, kMaxMask, ModeMask(config, PortMode::Input));
         if (spin) CheckField(reply, "spin_mask", 0, kMaxMask, spin);
+        if (VibrationMask(reply) != vib) throw BoardError("震动通道未生效，请检测扩展板。");
     }
     return reply;
 }
@@ -698,13 +711,14 @@ void ProcessInputs() {
         Board::GetInstance().GetDisplay()->SetEmotion("neutral");
         emotion_until = 0;
     }
+    const bool touched = foil_pending.exchange(false);
+    input_pending = false;
     InputEvents events;
-    {
+    if (monitor_uart) {
         const std::lock_guard<std::mutex> lock(uart_mutex);
         DrainInput();
         events = input_events;
         input_events.ClearPending();
-        input_pending = false;
     }
     if (!ready) {
         synced = false;
@@ -718,18 +732,20 @@ void ProcessInputs() {
         synced = true;
     }
     if (emotion_until) input_pending = true;
-    if (!events.changed) return;
+    if (!events.changed && !touched) return;
     const auto config = GetDollConfig();
-    if (events.mask != ModeMask(config, PortMode::Input)) return;
     bool wake = false;
-    for (int i = 0; i < int(kChannels); ++i) {
-        if (!(events.changed & (1 << i))) continue;
-        const auto& rule = config.channels[i].input;
-        const bool active = events.Active(i, rule);
-        const bool trigger = events.Triggered(i, rule);
+    auto dispatch = [&](const InputRule& rule, bool active, bool trigger, const char* source) {
+        if (trigger && rule.vib_target) {
+            try {
+                Json ack(ControlVibration(rule.vib_target, false), cJSON_Delete);
+            } catch (const std::exception& e) {
+                ESP_LOGW(kTag, "%s vibration failed: %s", source, e.what());
+            }
+        }
         try {
             if (rule.action == InputAction::Servo) {
-                if (!trigger && !rule.follow) continue;
+                if (!trigger && !rule.follow) return;
                 const int angle = rule.follow && !active ? rule.rest_deg : rule.active_deg;
                 Json ack(PositionServo(rule.target - 1, angle, true,
                          rule.follow ? std::nullopt : std::optional<int>(rule.rest_deg)), cJSON_Delete);
@@ -743,7 +759,16 @@ void ProcessInputs() {
                 input_pending = true;
             }
         } catch (const std::exception& e) {
-            ESP_LOGW(kTag, "CH%d input action failed: %s", i + 1, e.what());
+            ESP_LOGW(kTag, "%s input action failed: %s", source, e.what());
+        }
+    };
+    // IO1 is independent of the extension board and needs no UART baseline.
+    if (touched && config.foil.enabled) dispatch(config.foil.input, true, true, "IO1");
+    if (events.mask == ModeMask(config, PortMode::Input)) {
+        for (int i = 0; i < int(kChannels); ++i) {
+            if (!(events.changed & (1 << i))) continue;
+            const auto& rule = config.channels[i].input;
+            dispatch(rule, events.Active(i, rule), events.Triggered(i, rule), kServoPins[i]);
         }
     }
     if (wake && app.GetDeviceState() == kDeviceStateIdle) app.ToggleChatState();
@@ -781,7 +806,8 @@ cJSON* ReadAngles() {
             continue;
         }
         if (calibration.mode != PortMode::Servo) {
-            cJSON_AddStringToObject(channel, "mode", calibration.mode == PortMode::Rgb ? "rgb" : "input");
+            cJSON_AddStringToObject(channel, "mode", calibration.mode == PortMode::Rgb ? "rgb" :
+                calibration.mode == PortMode::Vibration ? "vibration" : "input");
             if (calibration.mode == PortMode::Rgb) {
                 cJSON_AddNumberToObject(channel, "led_count", calibration.light.led_count);
             }
@@ -828,8 +854,9 @@ cJSON* one_g_servo::ProbeBoard() {
     const int rgb = CheckField(state, "rgb_mask", 0, kMaxMask);
     const int inputs = CheckField(state, "input_mask", 0, kMaxMask);
     const int spin = cJSON_HasObjectItem(state.get(), "spin_mask") ? CheckField(state, "spin_mask", 0, kMaxMask) : 0;
-    if ((rgb & inputs) || (spin & (rgb | inputs)) ||
-        (CheckField(state, "enable_mask", 0, kMaxMask) & (rgb | inputs | spin)) ||
+    const int vib = VibrationMask(state);
+    if ((rgb & inputs) || (spin & (rgb | inputs)) || (vib & (rgb | inputs | spin)) ||
+        (CheckField(state, "enable_mask", 0, kMaxMask) & (rgb | inputs | spin | vib)) ||
         (CheckField(state, "levels", 0, kMaxMask) & ~inputs)) {
         throw BoardError("STC 回复的通道模式与电平冲突。");
     }
@@ -840,6 +867,18 @@ cJSON* one_g_servo::ProbeBoard() {
     cJSON_AddBoolToObject(state.get(), "io_events", cJSON_HasObjectItem(info.get(), "io") &&
                           CheckField(info, "io", 0, 1));
     return state.release();
+}
+
+cJSON* one_g_servo::ControlVibration(int channel, bool stop) {
+    const auto config = GetDollConfig();
+    if (channel < 1 || channel > int(kChannels) || config.channels[channel - 1].mode != PortMode::Vibration)
+        throw std::invalid_argument("请先保存震动模块模式并重启");
+    const int ms = stop ? 0 : config.channels[channel - 1].vib_ms;
+    if (!stop) EnsureModes(config);
+    auto reply = Exchange("vibrate", Field("channel", channel) + Field("ms", ms));
+    CheckField(reply, "channel", 1, kChannels, channel);
+    CheckField(reply, "ms", 0, 3000, ms);
+    return reply.release();
 }
 
 cJSON* one_g_servo::ControlPort(int channel, PortMode mode, const RgbConfig* light) {
@@ -1009,7 +1048,7 @@ std::string one_g_control::Execute(std::string_view command, DriveWindow window)
                 if (c.mode == PortMode::Spin && config.car_mode && c.spin.wheel != Wheel::Independent) {
                     result += c.spin.wheel == Wheel::Left ? 'L' : 'R';
                 } else {
-                    result += "PBIV"[static_cast<int>(c.mode)];
+                    result += "PBIVH"[static_cast<int>(c.mode)];
                 }
             }
             return result + " " + std::to_string(config.car_mode ? config.car_speed : 0);
@@ -1065,6 +1104,8 @@ std::string one_g_control::Execute(std::string_view command, DriveWindow window)
                                   n == 5 ? number(4, 0, kMaxLightEffect) : 0};
             if (light.effect == 2) light.breathe = {1920,1920};
             ack.reset(ControlPort(channel, PortMode::Rgb, &light));
+        } else if (op == "H" && n == 3) {
+            ack.reset(ControlVibration(number(1, 1, 4), number(2, 0, 1) == 0));
         } else if (op == "I" && n == 2) {
             const int channel = number(1, 1, 4);
             ack.reset(ControlPort(channel, PortMode::Input, nullptr));
@@ -1124,22 +1165,28 @@ void EnableOneGInputActions() {
 }
 
 void StartOneGInputs() {
-    if (!ModeMask(GetDollConfig(), PortMode::Input)) return;
-    try {
-        const std::lock_guard<std::mutex> lock(uart_mutex);
-        EnsureServoUart();
-    } catch (const std::exception& e) {
-        ESP_LOGW(kTag, "Cannot start input monitor: %s", e.what());
-        return;
-    }
     static esp_timer_handle_t timer = nullptr;
     if (timer) return;
+    const auto config = GetDollConfig();
+    const bool foil = config.foil.enabled && one_g_foil::Start(config.foil.threshold);
+    if (ModeMask(config, PortMode::Input)) {
+        try {
+            const std::lock_guard<std::mutex> lock(uart_mutex);
+            EnsureServoUart();
+            monitor_uart = true;
+        } catch (const std::exception& e) {
+            ESP_LOGW(kTag, "Cannot start input monitor: %s", e.what());
+        }
+    }
+    if (!foil && !monitor_uart) return;
     esp_timer_create_args_t args{};
     args.name = "io_events";
     args.skip_unhandled_events = true;
     args.callback = [](void*) {
         size_t bytes = 0;
-        if (!input_pending && (uart_get_buffered_data_len(kUart, &bytes) != ESP_OK || !bytes)) {
+        if (one_g_foil::Poll() && actions_enabled) foil_pending = true;
+        if (!foil_pending && !input_pending &&
+            (!monitor_uart || uart_get_buffered_data_len(kUart, &bytes) != ESP_OK || !bytes)) {
             if (!actions_enabled || !sync_when_ready ||
                 Application::GetInstance().GetDeviceState() != kDeviceStateIdle) return;
         }
@@ -1217,7 +1264,7 @@ void RegisterOneGServoMcpTools() {
             return reply.release();
         });
     server.AddTool("self.servo.get_angles",
-        "查询小车模式、车轮分配、CH1 到 CH4 的模式（servo 定位、spin 连续旋转、rgb 灯带、input 输入）和灯珠数。"
+        "查询小车模式、车轮分配、CH1 到 CH4 的模式（servo 定位、spin 连续旋转、rgb 灯带、input 输入、vibration 震动）和灯珠数。"
         "Read each servo's configured function, target angle, enable state and angle limits. "
         "Angles are calculated from the commanded PWM. Also reports pending doll motion and release_after_motion.",
         PropertyList(), [](const PropertyList&) -> ReturnValue { return ReadAngles(); });

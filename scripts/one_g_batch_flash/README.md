@@ -44,7 +44,7 @@ python3 scripts/one_g_batch_flash/build_linux.py build dist/ONE-G-USB-Batch-Linu
 
 ```sh
 bash scripts/one_g_batch_flash/start.sh --firmware build/xiaozhi.elf
-bash scripts/one_g_batch_flash/start.sh --firmware releases/ota/xiaozhi-v2.1.2.bin --check
+bash scripts/one_g_batch_flash/start.sh --firmware releases/ota/xiaozhi-v2.1.5.bin --check
 ```
 
 ## 发布猫眼 GIF 工具

@@ -110,6 +110,42 @@ class DriveTest(unittest.TestCase):
         self.assertEqual(reply["ok"], error is None)
         return reply
 
+    def test_vibration(self):
+        def pins():
+            return [ctypes.c_ubyte.in_dll(self.board, f"P2{i}").value for i in range(4)]
+        self.send("vibrate", channel=1, ms=200, error="wrong_mode")
+        self.send("set", enable_mask=15)
+        for conflict in (dict(input_mask=1), dict(rgb_mask=1), dict(spin_mask=1,ch1_us=1500)):
+            self.send("ports_set", **{**dict(rgb_mask=0,input_mask=0,vib_mask=1), **conflict}, error="invalid_value")
+        for key in ("vib_mask", "input_mask"):
+            self.send("ports_set", **{**dict(rgb_mask=0,input_mask=0,vib_mask=0), key:16}, error="invalid_value")
+        route=dict(input_mask=0, rgb_mask=0, vib_mask=15)
+        self.assertEqual(self.send("ports_set", **route)["enable_mask"],0)
+        self.assertEqual(self.send("ports_get")["vib_mask"],15)
+        self.assertEqual(ctypes.c_ubyte.in_dll(self.board,"PWMB_ENO").value & 0x55,0)
+        self.send("set", enable_mask=1, error="wrong_mode")
+        self.send("set", ch4_us=1000, error="wrong_mode")
+        for ms in (1,20,41,3020,65535):
+            self.send("vibrate", channel=1, ms=ms, error="invalid_value")
+        self.send("vibrate", channel=0, ms=40, error="invalid_value")
+        self.send("vibrate", channel=1, error="invalid_request")
+        for i,ms in enumerate((40,200,3000,500)):
+            self.assertEqual(self.send("vibrate", channel=i+1, ms=ms)["ms"],ms)
+        self.assertEqual(pins(),[1,1,1,1])
+        self.tick(2)
+        self.assertEqual(pins(),[0,1,1,1])
+        self.send("vibrate",channel=4,ms=0)
+        self.tick(8)
+        self.assertEqual(pins(),[0,0,1,0])
+        self.tick(140)
+        self.assertEqual(pins(),[0,0,0,0])
+        self.send("vibrate",channel=1,ms=200)
+        self.send("ports_set",**route)
+        self.assertEqual(pins(),[0,0,0,0])
+        self.send("vibrate",channel=1,ms=200)
+        self.send("ports_set",input_mask=1,rgb_mask=0)
+        self.assertEqual(pins(),[0,0,0,0])
+
     def widths(self):
         return [self.board.compare(i) for i in range(4)]
 
@@ -399,16 +435,17 @@ class DriveTest(unittest.TestCase):
         self.tick(1)
         self.assertEqual(self.widths(), [1490,1500,0,0])
 
-    def test_all_256_assignments_and_app_identity(self):
+    def test_all_625_assignments_and_app_identity(self):
         self.assertEqual(self.send("info")["app"], "ONE-G-STC32G12K128")
-        for modes in itertools.product(range(4), repeat=4):
-            rgb, inputs, spin = [sum(1 << i for i, mode in enumerate(modes) if mode == target)
-                                 for target in (1, 2, 3)]
+        for modes in itertools.product(range(5), repeat=4):
+            rgb, inputs, spin, vib = [sum(1 << i for i, mode in enumerate(modes) if mode == target)
+                                 for target in (1, 2, 3, 4)]
             stops = {f"ch{i+1}_us": 1500 for i, mode in enumerate(modes) if mode == 3}
-            self.send("ports_set", rgb_mask=rgb, input_mask=inputs, spin_mask=spin, **stops)
+            self.send("ports_set", rgb_mask=rgb, input_mask=inputs, spin_mask=spin, vib_mask=vib, **stops)
             reply = self.send("ports_get")
             self.assertEqual([reply[k] for k in ("rgb_mask","input_mask","spin_mask")], [rgb,inputs,spin])
-            self.assertFalse(reply["enable_mask"] & (rgb | inputs | spin))
+            self.assertEqual(reply["vib_mask"],vib)
+            self.assertFalse(reply["enable_mask"] & (rgb | inputs | spin | vib))
             state = self.send("get")
             if spin:
                 self.assertEqual(state["drive_mask"], 0)

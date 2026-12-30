@@ -11,6 +11,10 @@
 
 `./ONE-G-BLE --check` 用于离线自检。`./ONE-G-BLE --read-config` 仅配对、读取 CFG 并断开，不发运动指令。
 
+## V2.1.5 震动控制
+
+主控在配网热点保存震动通道和单次时长，扩展板使用 STC `20261229-vib1`。连接后在 **外设控制** 选择对应通道，点 **震动一次** 或 **停止震动**。例如 `CFG HIII 0` 表示 CH1 为震动模块，其余三路为输入，小车模式关闭。若旧工具无法识别 `H`，请使用与本版配套的控制页和蓝牙工具。
+
 ## 从源码运行
 
 在 ubuntu_ble 目录的 Python 3.10 虚拟环境中，执行 `python3 -m pip install -r requirements.txt` 和 `python3 ubuntu_ble.py`。从项目源码构建单文件时安装 PyInstaller 6.15，然后执行 `bash build_ubuntu.sh dist`。从独立包构建时执行 `bash build_ubuntu.sh dist ../ONE-G-手机遥控.html`。

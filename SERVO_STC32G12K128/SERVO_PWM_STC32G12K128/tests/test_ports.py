@@ -23,7 +23,7 @@ class PortTest(unittest.TestCase):
         (path / "wrapper.c").write_text("""
 #include "servo_protocol.h"
 static ServoSettings settings = {{1500,1500,1500,1500},0,0,0,
-    {RGB_DEFAULTS, RGB_DEFAULTS, RGB_DEFAULTS, RGB_DEFAULTS}, 0, 0, 0, {0,0,0,0}, {0,0,0,0}};
+    {RGB_DEFAULTS, RGB_DEFAULTS, RGB_DEFAULTS, RGB_DEFAULTS}, 0, 0, 0, {0,0,0,0}, {0,0,0,0}, 0};
 int request(const unsigned char *data, unsigned char len, char *out, unsigned char levels) {
     ServoUpdate update;
     unsigned char size = servo_process_request(&settings, data, len, out, levels, &update);
@@ -164,7 +164,7 @@ int request(const unsigned char *data, unsigned char len, char *out, unsigned ch
 
     def test_custom_time_validation_and_maximum_reply(self):
         info = self.exchange(dict(cmd="info"))
-        self.assertEqual((info["build"],info["io"]), ("20261229-rgb1",1))
+        self.assertEqual((info["build"],info["io"]), ("20261229-vib1",1))
         self.exchange(dict(cmd="ports_set", input_mask=0, rgb_mask=15), kind=3)
         for ch in range(1,5):
             get = dict(cmd="rgb_get", channel=ch)
@@ -201,7 +201,7 @@ class TimingTest(unittest.TestCase):
             asm = (Path(tmp) / "servo_protocol.asm").read_text()
         helper = asm.split("_field_byte:", 1)[1].split("eret", 1)[0]
         self.assertRegex(helper, r"_field_byte_value_\w+ \+ 1\) >> 16\)\s+mov\s+a,@dpx\s+mov\s+dpl,a")
-        self.assertEqual(len(re.findall(r"ecall\s+_field_byte\b", asm)), 11)
+        self.assertEqual(len(re.findall(r"ecall\s+_field_byte\b", asm)), 13)  # includes vib_mask and vibration ticks
         # Unlike the 8-bit fields, each stage must retain both bytes on MCS-251.
         for key in ("on_ms", "off_ms"):
             block = asm.split(f"rgb->{key} = values[FIELD_{key.upper()}];", 1)[1].split(";\tservo_protocol.c:", 1)[0]

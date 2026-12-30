@@ -5,10 +5,12 @@ ONE-G 板保留小智原版 OTA 的 JSON 响应格式，但为适配静态文件
 `POST` 系统信息。响应中的 `firmware.version` 和 `firmware.url`
 用于判断和下载新固件。
 
-ONE-G 板同时兼容 `{"version":"2.0.6","url":"http://.../xiaozhi.bin"}`
+ONE-G 板同时兼容 `{"version":"2.1.5","url":"http://.../xiaozhi.bin"}`
 这种扁平静态清单；项目生成器仍默认输出小智原版的 `firmware` 包装格式。
 
-编译完成后，在项目根目录生成待发布的两个文件。
+主控版本来自根目录 `CMakeLists.txt` 中的 `PROJECT_VER`。生成器从 `build/xiaozhi.bin` 读取实际版本，V2.1.5 默认生成 `xiaozhi-v2.1.5.bin` 和 `latest.json`。静态 OTA 只更新主控应用。STC 扩展板和资源分区的升级方式见[更新记录](../../docs/ONE-G/doc/更新记录.md#选择升级方式)。
+
+编译完成后，在项目根目录生成本地文件。该命令不会上传到服务器。
 
 ```bash
 python3 scripts/release/generate_ota_manifest.py
@@ -39,13 +41,13 @@ http://120.27.145.121:8090/xiaozhi/AI_Board_V2.1/CAA/OTA/
 例如将末尾的 `CAA/OTA/` 换成 `CAA/4G/`，或直接填写完整的 `latest.json` 地址。
 设备用 `GET` 读取清单。自定义目录经探测没有有效清单时，设备再按原地址尝试动态 OTA。
 
-`latest.json` 包含现有固件直接解析的字段：
+以下示例展示 V2.1.5 使用默认文件名时的版本字段和下载地址。
 
 ```json
 {
   "firmware": {
-    "version": "2.0.6",
-    "url": "http://120.27.145.121:8090/xiaozhi/AI_Board_V2.1/CAA/OTA/xiaozhi-v2.0.6.bin",
+    "version": "2.1.5",
+    "url": "http://120.27.145.121:8090/xiaozhi/AI_Board_V2.1/CAA/OTA/xiaozhi-v2.1.5.bin",
     "force": 0
   }
 }

@@ -30,6 +30,7 @@ class Inputs(unittest.TestCase):
 #include "sdkconfig.h"
 #include "one_g_servo_config.h"
 #include "one_g_control.h"
+#include "one_g_foil.h"
 extern "C" {
 #include "servo_protocol.h"
 }
@@ -48,13 +49,15 @@ extern "C" {
 #include <tuple>
 using namespace one_g_servo;
 """ + section(config, "constexpr char kTag", "DollConfig LoadConfig") + section(
-            config, "JsonText SerializeConfig", "esp_err_t SendJson") + r"""
+            config, "bool WriteRule", "esp_err_t SendJson") + r"""
 namespace one_g_servo {
 using nvs_handle_t=int;
 constexpr int ESP_OK=0, ESP_ERR_INVALID_ARG=1, ESP_ERR_INVALID_STATE=2, ESP_ERR_INVALID_SIZE=3,
               ESP_ERR_NO_MEM=4, ESP_ERR_NVS_NOT_FOUND=5, NVS_READWRITE=1, NVS_READONLY=0;
 static std::string committed, pending;
 static bool fail_commit=false;
+static size_t contiguous_bytes=4000;
+constexpr int ESP_ERR_NVS_NOT_ENOUGH_SPACE=0x1105;
 static int commits=0;
 int nvs_open(const char*,int mode,int* handle) { *handle=mode;return ESP_OK; }
 int nvs_get_str(int,const char*,char* buf,size_t* len) {
@@ -63,14 +66,17 @@ int nvs_get_str(int,const char*,char* buf,size_t* len) {
     *len=committed.size()+1;
     return ESP_OK;
 }
-int nvs_set_str(int,const char*,const char* text) {pending=text;return ESP_OK;}
+int nvs_set_str(int,const char*,const char* text) {
+    if (strlen(text)+1>contiguous_bytes) return ESP_ERR_NVS_NOT_ENOUGH_SPACE;
+    pending=text;return ESP_OK;
+}
 int nvs_commit(int) {
     if (fail_commit) return 99;
     committed=pending; ++commits; return ESP_OK;
 }
 void nvs_close(int) {}
 #define ESP_LOGW(...) ((void)0)
-""" + section(config, "DollConfig LoadConfig", "JsonText SerializeConfig") + section(
+""" + section(config, "DollConfig LoadConfig", "bool WriteRule") + section(
             config, "DollConfig GetDollConfig", "esp_err_t SetReleaseAfterMotion") + r"""
 }
 DollConfig& cfg = State().config;
@@ -126,8 +132,8 @@ cJSON* MoveDoll(std::string_view,int){assert(false);return nullptr;}
 """ + section(servo, "constexpr std::array<const char*, 5> kFields", "constexpr char kTag") + section(
             servo, "std::mutex uart_mutex", "void EnsureServoUart() {") + section(
             servo, "Json Exchange(", "cJSON* SendRequest") + section(
-            servo, "void ApplyModes(", "int ReadEnableMask()") + section(
-            servo, "cJSON* one_g_servo::ControlPort(", "namespace {") + section(
+            servo, "int VibrationMask(", "int ReadEnableMask()") + section(
+            servo, "cJSON* one_g_servo::ControlVibration(", "namespace {") + section(
             servo, "namespace {\n// Serialize voice", "void CenterActiveOneGDollMotion") + section(
             servo, "void ProcessInputs()", "cJSON* ReadAngles()") + r"""
 """ + section(config, "int drive_token = 0;", "enum class PostKind") + r"""
@@ -158,6 +164,7 @@ void RegisterLights(LightTools& server) {
 }
 #include "tests/light_protocol.inc"
 #include "tests/drive_protocol.inc"
+#include "tests/config_storage.inc"
 void event(int level, int changed) {
     wire += "{\"event\":\"io\",\"input_mask\":6,\"levels\":"+std::to_string(level)+
             ",\"changed\":"+std::to_string(changed)+"}\n";
@@ -180,7 +187,7 @@ int main() {
     assert(cfg.remote.pin==785236 && cfg.remote.bluetooth);
     assert(a.input.target==4 && a.input.follow && b.input.high);
     auto reject=[](DollConfig bad){
-        try { ParseConfig(SerializeConfig(bad,false).get()); assert(false); }
+        try { ParseConfig(SerializeConfig(bad,false).get(),true); assert(false); }
         catch (const std::invalid_argument&) {}
     };
     for(auto mode:{PortMode::Spin,PortMode::Input,PortMode::Rgb}){
@@ -189,6 +196,7 @@ int main() {
     auto bad=cfg;bad.channels[2].input=a.input;reject(bad);
     bad=cfg;bad.channels[3].max_deg=40;reject(bad);
     bad=cfg;bad.remote.pin=123;reject(bad);
+    monitor_uart=true;
     auto& app=Application::GetInstance();
     auto& face=Board::GetInstance().face;
     app.state=kDeviceStateIdle;
@@ -216,8 +224,57 @@ int main() {
     assert(moves.size()==4 && moves.back()==std::make_tuple(3,45,-12));
     assert(input_events.falls[1]==2 && input_events.rises[2]==3);
     event(0,0);ProcessInputs();assert(moves.size()==4 && app.wake==1);
+    assert(!cfg.foil.enabled);
+    one_g_foil::Detector pad;
+    for(int i=0;i<25;++i) assert(!pad.Sample(10000,15));
+    assert(!pad.Sample(10300,15) && !pad.Sample(10000,15)); // noise
+    assert(!pad.Sample(10200,15) && pad.Sample(10200,15));
+    for(int i=0;i<200;++i) assert(!pad.Sample(10100,15));
+    assert(pad.down && pad.presses==1);
+    assert(!pad.Sample(10000,15) && !pad.Sample(10000,15) && !pad.down);
+    assert(!pad.Sample(10200,15) && pad.Sample(10200,15) && pad.presses==2);
+    assert(!pad.Sample(0,15) && !pad.down && !pad.warmup);
+
+    cfg.channels[0].mode=PortMode::Vibration;
+    cfg.channels[0].vib_ms=260;
+    cfg.foil.enabled=true;
+    cfg.foil.input.action=InputAction::Happy;
+    cfg.foil.input.vib_target=1;
+    b.input.vib_target=1;
+    for (bool labels:{true,false}){
+        auto encoded=SerializeConfig(cfg,labels);
+        assert(strlen(encoded.get())<kMaxConfigBytes);
+        cfg=ParseConfig(encoded.get(),!labels,cfg.remote);
+        assert(cfg.foil.enabled && cfg.foil.threshold==15 && cfg.foil.input.vib_target==1);
+        assert(b.input.vib_target==1 && cfg.channels[0].vib_ms==260);
+    }
+    bad=cfg;bad.channels[0].vib_ms=31;reject(bad);
+    bad=cfg;bad.channels[0].vib_ms=101;reject(bad);
+    bad=cfg;bad.foil.threshold=0;reject(bad);
+    bad=cfg;bad.foil.input.vib_target=4;reject(bad);
+    bad=cfg;bad.foil.input=a.input;reject(bad);
+    InitializePorts();
+    using one_g_control::Execute;
+    assert(stc.vib_mask==1 && Execute("CFG")=="CFG HIIP 0");
+    assert(Execute("H 2 1")=="ERR ARG" && Execute("H 1 2")=="ERR ARG");
+    assert(Execute("H 1 1")=="OK H" && Execute("H 1 0")=="OK H");
+    counts.clear();
+    actions_enabled=false;foil_pending=true;ProcessInputs(); // portal
+    assert(!counts["vibrate"]);
+    actions_enabled=true;ProcessInputs();
+    event(4,4); ProcessInputs(); // high edge wakes and vibrates
+    assert(counts["vibrate"]==1 && app.wake==2);
+    event(4,4); ProcessInputs();
+    assert(counts["vibrate"]==1);
+    monitor_uart=false; foil_pending=true; ProcessInputs(); ProcessInputs();
+    assert(counts["vibrate"]==2 && face=="happy");
+    cfg.foil.input.vib_target=0;
+    cfg.foil.input.action=InputAction::Wake;
+    counts.clear();foil_pending=true;ProcessInputs();
+    assert(counts.empty() && app.wake==3);
     check_lights();
     check_drive();
+    check_storage();
 }
 """
         with tempfile.TemporaryDirectory() as d:

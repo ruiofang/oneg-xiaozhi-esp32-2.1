@@ -11,11 +11,11 @@ enum {
     FIELD_ID, FIELD_CMD, FIELD_CH1, FIELD_CH2, FIELD_CH3, FIELD_CH4,
     FIELD_ENABLE, FIELD_R, FIELD_G, FIELD_B, FIELD_BRIGHTNESS, FIELD_COUNT,
     FIELD_CHANNEL, FIELD_RGB_MASK, FIELD_INPUT_MASK, FIELD_SPIN_MASK, FIELD_MS, FIELD_EFFECT,
-    FIELD_ON_MS, FIELD_OFF_MS, FIELD_UNKNOWN
+    FIELD_ON_MS, FIELD_OFF_MS, FIELD_VIB_MASK, FIELD_UNKNOWN
 };
 
 enum { CMD_UNKNOWN, CMD_GET, CMD_SET, CMD_RGB_GET, CMD_RGB_SET, CMD_PORTS_GET, CMD_PORTS_SET,
-       CMD_DRIVE, CMD_STOP, CMD_INFO };
+       CMD_DRIVE, CMD_STOP, CMD_INFO, CMD_VIBRATE };
 
 static void skip_space(JsonInput *input)
 {
@@ -91,6 +91,7 @@ static unsigned char field_index(const JsonInput *key)
     if (matches(key, "rgb_mask")) return FIELD_RGB_MASK;
     if (matches(key, "input_mask")) return FIELD_INPUT_MASK;
     if (matches(key, "spin_mask")) return FIELD_SPIN_MASK;
+    if (matches(key, "vib_mask")) return FIELD_VIB_MASK;
     if (matches(key, "ms")) return FIELD_MS;
     if (matches(key, "effect")) return FIELD_EFFECT;
     if (matches(key, "on_ms")) return FIELD_ON_MS;
@@ -138,7 +139,7 @@ static unsigned char field_byte(unsigned short value)
 static const char *parse_request(ServoSettings *settings, InputPtr request,
                                  unsigned char length, unsigned short *id,
                                  unsigned char *has_id, unsigned char *command,
-                                 unsigned char *index)
+                                 unsigned char *index, unsigned char *ticks)
 {
     JsonInput input;
     JsonInput string;
@@ -157,7 +158,7 @@ static const char *parse_request(ServoSettings *settings, InputPtr request,
                                      (1UL << FIELD_EFFECT) | time_fields;
     const unsigned short port_fields = (1u << FIELD_RGB_MASK) | (1u << FIELD_INPUT_MASK);
     const unsigned short pulses = (1u << FIELD_ENABLE) - (1u << FIELD_CH1);
-    unsigned short spin;
+    unsigned short spin, vib;
     unsigned char selected;
 
     if (length > SERVO_REQUEST_MAX) {
@@ -189,6 +190,7 @@ static const char *parse_request(ServoSettings *settings, InputPtr request,
             else if (matches(&string, "ports_get")) *command = CMD_PORTS_GET;
             else if (matches(&string, "ports_set")) *command = CMD_PORTS_SET;
             else if (matches(&string, "drive")) *command = CMD_DRIVE;
+            else if (matches(&string, "vibrate")) *command = CMD_VIBRATE;
             else if (matches(&string, "stop")) *command = CMD_STOP;
             else if (matches(&string, "info")) *command = CMD_INFO;
             continue;
@@ -218,9 +220,12 @@ static const char *parse_request(ServoSettings *settings, InputPtr request,
     if (*command == CMD_PORTS_SET) {
         static const RgbSettings preset = RGB_DEFAULTS;
         spin = (fields & (1UL << FIELD_SPIN_MASK)) ? values[FIELD_SPIN_MASK] : 0;
+        vib = (fields & (1UL << FIELD_VIB_MASK)) ? values[FIELD_VIB_MASK] : 0;
+        if (vib > SERVO_ALL_CHANNELS || (vib & (spin | values[FIELD_RGB_MASK] | values[FIELD_INPUT_MASK])))
+            return "invalid_value";
         if (spin > SERVO_ALL_CHANNELS) return "invalid_value";
         if ((fields & port_fields) != port_fields ||
-            (fields & ~(port_fields | (1UL << FIELD_SPIN_MASK) | pulses)) ||
+            (fields & ~(port_fields | (1UL << FIELD_SPIN_MASK) | (1UL << FIELD_VIB_MASK) | pulses)) ||
             selected != spin) return "invalid_request";
         if (values[FIELD_RGB_MASK] > SERVO_ALL_CHANNELS ||
             values[FIELD_INPUT_MASK] > SERVO_ALL_CHANNELS ||
@@ -248,7 +253,8 @@ static const char *parse_request(ServoSettings *settings, InputPtr request,
         settings->rgb_mask = field_byte(values[FIELD_RGB_MASK]);
         settings->input_mask = field_byte(values[FIELD_INPUT_MASK]);
         settings->spin_mask = field_byte(spin);
-        settings->enable_mask &= (unsigned char)~(settings->rgb_mask | settings->input_mask | spin);
+        settings->vib_mask = field_byte(vib);
+        settings->enable_mask &= (unsigned char)~(settings->rgb_mask | settings->input_mask | spin | vib);
         return 0;
     }
     if (*command == CMD_STOP) {
@@ -286,7 +292,7 @@ static const char *parse_request(ServoSettings *settings, InputPtr request,
     }
     if (*command == CMD_SET) {
         if (!fields || (fields & ~(unsigned long)pwm_fields)) return "invalid_request";
-        reserved = settings->rgb_mask | settings->input_mask | settings->spin_mask;
+        reserved = settings->rgb_mask | settings->input_mask | settings->spin_mask | settings->vib_mask;
         if (fields & (1u << FIELD_ENABLE)) {
             if (values[FIELD_ENABLE] > SERVO_ALL_CHANNELS) return "invalid_value";
             if (values[FIELD_ENABLE] & reserved) return "wrong_mode";
@@ -304,10 +310,19 @@ static const char *parse_request(ServoSettings *settings, InputPtr request,
         if (fields & (1u << FIELD_ENABLE)) settings->enable_mask = field_byte(values[FIELD_ENABLE]);
         return 0;
     }
-    if (*command != CMD_RGB_SET && *command != CMD_RGB_GET) return "unknown_command";
+    if (*command != CMD_RGB_SET && *command != CMD_RGB_GET && *command != CMD_VIBRATE) return "unknown_command";
     if (!(fields & (1u << FIELD_CHANNEL))) return "invalid_request";
     if (values[FIELD_CHANNEL] < 1u || values[FIELD_CHANNEL] > SERVO_CHANNEL_COUNT) return "invalid_value";
     *index = field_byte(values[FIELD_CHANNEL]) - 1u;
+    if (*command == CMD_VIBRATE) {
+        if (fields != ((1UL << FIELD_CHANNEL) | (1UL << FIELD_MS))) return "invalid_request";
+        if (!(settings->vib_mask & (1u << *index))) return "wrong_mode";
+        value = values[FIELD_MS];
+        if (value && (value < VIB_MIN_MS || value > VIB_MAX_MS || value % DRIVE_PERIOD_MS))
+            return "invalid_value";
+        *ticks = field_byte(value / DRIVE_PERIOD_MS);
+        return 0;
+    }
     if (!(settings->rgb_mask & (1u << *index))) return "wrong_mode";
     fields &= ~(1UL << FIELD_CHANNEL);
     if (*command == CMD_RGB_GET) return fields ? "invalid_request" : 0;
@@ -418,7 +433,8 @@ unsigned char servo_process_request(ServoSettings *settings, InputPtr request,
 
     update->kind = 0;
     update->index = 0;
-    error = parse_request(settings, request, length, &id, &has_id, &command, &update->index);
+    update->ticks = 0;
+    error = parse_request(settings, request, length, &id, &has_id, &command, &update->index, &update->ticks);
     out = write_text(response, "{\"id\":");
     out = has_id ? write_uint16(out, id) : write_text(out, "null");
     if (error) {
@@ -427,12 +443,18 @@ unsigned char servo_process_request(ServoSettings *settings, InputPtr request,
         out = write_text(out, "\"}\n");
     } else if (command == CMD_INFO) {
         out = write_text(out, ",\"ok\":true,\"app\":\"ONE-G-STC32G12K128\",\"build\":\"" SERVO_BUILD_ID "\",\"max_effect\":3,\"io\":1}\n");
+    } else if (command == CMD_VIBRATE) {
+        update->kind = SERVO_WRITE_VIB;
+        out = write_uint16(write_text(out, ",\"ok\":true,\"channel\":"), update->index + 1u);
+        out = write_uint16(write_text(out, ",\"ms\":"), (unsigned short)update->ticks * DRIVE_PERIOD_MS);
+        out = write_text(out, "}\n");
     } else if (command == CMD_PORTS_GET || command == CMD_PORTS_SET) {
         if (command == CMD_PORTS_SET) update->kind = SERVO_WRITE_PORTS;
         out = write_uint16(write_text(out, ",\"ok\":true,\"rgb_mask\":"), settings->rgb_mask);
         out = write_uint16(write_text(out, ",\"input_mask\":"), settings->input_mask);
         out = write_uint16(write_text(out, ",\"spin_mask\":"), settings->spin_mask);
         out = write_uint16(write_text(out, ",\"enable_mask\":"), settings->enable_mask);
+        out = write_uint16(write_text(out, ",\"vib_mask\":"), settings->vib_mask);
         if (command == CMD_PORTS_GET) {
             out = write_uint16(write_text(out, ",\"levels\":"), levels & settings->input_mask);
         }

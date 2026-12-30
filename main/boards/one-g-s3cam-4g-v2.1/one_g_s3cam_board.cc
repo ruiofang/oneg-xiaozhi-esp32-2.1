@@ -568,7 +568,9 @@ public:
                            DualNetworkBoard(ONE_G_UART1_TX_PIN, ONE_G_UART1_RX_PIN, GPIO_NUM_NC,
                                             1, true, one_g_hardware::ActiveConfig().use_modem),
                            boot_button_(BOOT_BUTTON_GPIO, false, kBootLongPressMs),
-                           volume_up_button_(VOLUME_UP_BUTTON_GPIO) {
+                           volume_up_button_(!one_g_hardware::ActiveConfig().use_modem &&
+                                             one_g_servo::GetDollConfig().foil.enabled
+                                             ? GPIO_NUM_NC : VOLUME_UP_BUTTON_GPIO) {
         // Decide once per boot. Keep the portal independent of saved remote
         // settings, including while it briefly tests credentials in AP+STA mode.
         if (!hardware_.use_modem && Settings("wifi").GetInt("force_ap") != 1 &&

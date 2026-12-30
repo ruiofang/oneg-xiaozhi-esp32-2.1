@@ -104,7 +104,7 @@
         .light-period[hidden] { display: none; }
         @keyframes spectrum { to { background-position: 0 } }
         @media (prefers-reduced-motion: reduce) { .light-sample[data-effect] { animation: none; } }
-        .doll-channel select {
+        .doll-channel select, #foil-card select {
             width: 100%;
             padding: 5px;
             font: inherit;
@@ -165,6 +165,9 @@
             font-weight: bold;
             margin: 0;
         }
+        #foil-card { margin: 12px 0; }
+        #foil-card summary { cursor: pointer; font-weight: bold; }
+        #foil-card [hidden] { display: none; }
         #car-mode, #remote-settings input[type="radio"] {
             width: 19px;
             height: 19px;
@@ -779,6 +782,26 @@
                         <small id="car-hint">保存并重启后，进入“小车驾驶”操作。</small>
                     </div>
                 </section>
+                <details id="foil-card" class="drive-card">
+                    <summary>主控 IO1 · <span id="foil-name">音量键</span></summary>
+                    <label>IO1 用途
+                        <select id="foil-mode">
+                            <option value="0">音量键（默认）</option>
+                            <option value="1">铜箔触摸 · TOUCH1</option>
+                        </select>
+                    </label>
+                    <fieldset id="foil-options" hidden disabled>
+                        <small>与 SW1 音量键互斥。V2.1 原板的 R3 上拉和 C7 滤波会干扰感应，需先断电并由熟悉电路的人核对、隔离。U13 仅用 IO1 信号脚接绝缘层下的铜箔，不接电源。</small>
+                        <label>触发阈值（基线增幅 %）
+                            <input id="foil-threshold" type="number" required min="0.2" max="20" step="0.1" value="1.5">
+                        </label>
+                        <small>数值越小越灵敏。开机时请松手，保持 2 秒。每次触摸只触发一次，松开后可再触发。</small>
+                        <fieldset class="doll-fields" id="foil-rule"></fieldset>
+                        <small>震动可与其他动作同时触发。配网期间只计数，不执行联动。更改设置后请保存并重启。</small>
+                        <div class="port-tools"><button type="button" id="foil-read">读取触摸状态</button></div>
+                        <small id="foil-result" role="status"></small>
+                    </fieldset>
+                </details>
                 <div id="doll-channels"></div>
                 <details id="remote-settings" class="drive-card">
                     <summary>手机遥控 · 局域网 / 蓝牙</summary>
@@ -2631,13 +2654,14 @@
                 panel.refreshSpin();
                 panel.refreshTargets(channels);
             }
+            foilRule?.refreshTargets(channels);
             return !carMode.checked || valid;
         }
 
         function assignWheels(count) {
             const panels = channelPanels();
-            if (panels.slice(0, count).some(p => [1, 2].includes(p.readChannel().mode))) {
-                showToast('快捷分配不会覆盖灯带或输入。请先在相应通道手动修改接口模式。');
+            if (panels.slice(0, count).some(p => [1, 2, 4].includes(p.readChannel().mode))) {
+                showToast('快捷分配不会覆盖灯带、输入或震动模块。请先在相应通道手动修改接口模式。');
                 return;
             }
             panels.forEach((p, i) => p.assignWheel(i < count ? 1 + i % 2 : 0));
@@ -2764,7 +2788,7 @@
             if (isPortalBusy()) return;
             setSettingsBusy(true);
             dollSettings.disabled = true;
-            result.textContent = '等待扩展板确认…';
+            result.textContent = data.action === 'foil' ? '读取 IO1…' : '等待扩展板确认…';
             try {
                 const state = await fetchWifiJson('/doll/port', {
                     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
@@ -2784,11 +2808,11 @@
             }
         }
         document.getElementById('stc-check').onclick = () => queryPort({action: 'probe'}, stcStatus, state => {
-            const names = ['舵机', '灯带', '输入', '360°'];
+            const names = ['舵机', '灯带', '输入', '360°', '震动'];
             let mismatch = false;
             const ports = channelPanels().map(panel => {
                 const bit = 1 << (panel.portNumber - 1);
-                const mode = state.rgb_mask & bit ? 1 : state.input_mask & bit ? 2 : state.spin_mask & bit ? 3 : 0;
+                const mode = state.rgb_mask & bit ? 1 : state.input_mask & bit ? 2 : state.spin_mask & bit ? 3 : state.vib_mask & bit ? 4 : 0;
                 if (mode !== panel.savedMode) mismatch = true;
                 return 'CH' + panel.portNumber + ' ' + names[mode];
             });
@@ -2802,6 +2826,79 @@
             return 'STC ' + state.build + ' · ' + ports.join('、') + '。' + warning + fx + io;
         });
 
+        const foilCard = document.getElementById('foil-card');
+        const foilMode = document.getElementById('foil-mode');
+        const foilThreshold = document.getElementById('foil-threshold');
+        const foilResult = document.getElementById('foil-result');
+        const foilRead = document.getElementById('foil-read');
+        let foilRule;
+        foilMode.onchange = () => {
+            const enabled = foilMode.value === '1';
+            const options = document.getElementById('foil-options');
+            options.hidden = options.disabled = !enabled;
+            document.getElementById('foil-name').textContent = enabled ? '铜箔触摸' : '音量键';
+        };
+        foilRead.onclick = () => queryPort({action:'foil'}, foilResult, state => {
+            if (!state.ready || !state.baseline) return '尚未校准，松手后再读。若持续无效，请检查 R3、C7 和接线。';
+            const change = (100 * (state.count / state.baseline - 1)).toFixed(1);
+            return (state.down ? '已触摸' : '已松开') + ' · 累计 ' + state.presses + ' 次 · 当前 ' +
+                state.count + ' / 基线 ' + state.baseline + ' · 变化 ' + change + '%';
+        });
+
+        function ruleFields(fields, saved, foil = false) {
+            fields.replaceChildren();
+            function choice(key, label, names) {
+                const select = document.createElement('select');
+                names.forEach((text, i) => select.add(new Option(text, i)));
+                select.value = saved[key] ?? 0;
+                addDollField(fields, key, label, select);
+                return select;
+            }
+            const kind = !foil && choice('io_type', '输入类型', ['按键 / 触摸', '持续电平 / 光敏']);
+            const polarity = !foil && choice('active_level', '有效电平', ['低电平 (0)', '高电平 (1)']);
+            const action = choice('io_action', '触发动作',
+                ['仅计数', '舵机联动', '表情 · 开心', '表情 · 爱心', '表情 · 惊讶', '唤醒小智']);
+            const vib = choice('vib_target', '震动反馈', ['关闭', 'CH1', 'CH2', 'CH3', 'CH4']);
+            const target = choice('io_target', '联动舵机', ['请选择', 'CH1', 'CH2', 'CH3', 'CH4']);
+            for (const [key, title, value] of [['active_deg', '触发角度 (°)', 30], ['rest_deg', '恢复角度 (°)', 0]]) {
+                const input = document.createElement('input');
+                Object.assign(input, {type: 'number', min: -90, max: 90, required: true, value: saved[key] ?? value});
+                addDollField(fields, key, title, input);
+            }
+            const hint = document.createElement('small');
+            hint.style.gridColumn = '1 / -1';
+            fields.append(hint);
+            function update() {
+                const servo = action.value === '1';
+                for (const field of [target, fields.elements.active_deg, fields.elements.rest_deg]) {
+                    field.closest('label').hidden = field.disabled = !servo;
+                }
+                hint.textContent = servo ? (kind && kind.value === '1' ?
+                    '启动时按电平定位。有效时转到触发角度，失效时转到恢复角度。' :
+                    '一次触摸动作一次，按舵机停留时间自动恢复。松开后才可再次触发。') :
+                    '表情和唤醒只在待机时触发。';
+                hint.textContent += ' 先将输出通道设为震动模块，再选震动反馈。每次触发只震一次。';
+            }
+            if (kind) kind.onchange = update;
+            action.onchange = update;
+            update();
+            return {
+                refreshTargets(channels) {
+                    for (const c of channels) {
+                        target.options[c.channel].disabled = c.mode !== 0;
+                        vib.options[c.channel].disabled = c.mode !== 4;
+                    }
+                    if (target.selectedOptions[0]?.disabled) target.value = 0;
+                    if (vib.selectedOptions[0]?.disabled) vib.value = 0;
+                },
+                read: () => ({
+                    ...(!foil && {io_type:Number(kind.value), active_level:Number(polarity.value)}),
+                    io_action:Number(action.value), io_target:Number(target.value), vib_target:Number(vib.value),
+                    active_deg:fields.elements.active_deg.valueAsNumber, rest_deg:fields.elements.rest_deg.valueAsNumber
+                })
+            };
+        }
+
         const lightEffects = ['单色常亮', '流动彩虹', '呼吸灯', '闪烁灯'];
         function renderDollChannel(channel) {
             const panel = document.createElement('details');
@@ -2811,7 +2908,7 @@
             const summary = document.createElement('summary');
             panel.append(summary);
             const mode = document.createElement('select');
-            const modes = ['普通定位舵机', 'WS2812 灯带', 'IO 输入', '360° 连续旋转舵机'];
+            const modes = ['普通定位舵机', 'WS2812 灯带', 'IO 输入', '360° 连续旋转舵机', '震动模块'];
             modes.forEach((text, value) => mode.add(new Option(text, value)));
             mode.value = channel.mode;
             addDollField(panel, 'mode', '接口模式', mode);
@@ -2953,40 +3050,13 @@
             }
             const inputs = document.createElement('fieldset');
             inputs.className = 'doll-fields';
-            function choice(key, label, names) {
-                const select = document.createElement('select');
-                names.forEach((text, i) => select.add(new Option(text, i)));
-                select.value = channel[key] ?? 0;
-                addDollField(inputs, key, label, select);
-                return select;
-            }
-            const kind = choice('io_type', '输入类型', ['按键 / 触摸', '持续电平 / 光敏']);
-            const polarity = choice('active_level', '有效电平', ['低电平 (0)', '高电平 (1)']);
-            const action = choice('io_action', '触发动作',
-                ['仅上报', '舵机联动', '表情 · 开心', '表情 · 爱心', '表情 · 惊讶', '唤醒小智']);
-            const target = choice('io_target', '联动舵机', ['请选择', 'CH1', 'CH2', 'CH3', 'CH4']);
-            panel.refreshTargets = channels => {
-                for (const c of channels) target.options[c.channel].disabled = c.mode !== 0;
-                if (target.selectedOptions[0]?.disabled) target.value = 0;
-            };
-            for (const [key, title, value] of [['active_deg', '触发角度 (°)', 30], ['rest_deg', '恢复角度 (°)', 0]]) {
-                const control = document.createElement('input');
-                Object.assign(control, {type: 'number', min: -90, max: 90, required: true, value: channel[key] ?? value});
-                addDollField(inputs, key, title, control);
-            }
-            const inputHint = document.createElement('small');
-            function inputMode() {
-                const servo = action.value === '1';
-                for (const field of [target, inputs.elements.active_deg, inputs.elements.rest_deg]) {
-                    field.closest('label').hidden = field.disabled = !servo;
-                }
-                inputHint.hidden = mode.value !== '2';
-                inputHint.textContent = servo ? (kind.value === '1' ?
-                    '启动时按电平定位。有效时转到触发角度，失效时转到恢复角度。' :
-                    '一次触摸动作一次，按舵机停留时间自动恢复。松开后才可再次触发。') :
-                    '每次进入有效电平计一次，长按不重复。表情和唤醒只在待机时触发。';
-            }
-            kind.onchange = action.onchange = inputMode;
+            const rule = ruleFields(inputs, channel);
+            panel.refreshTargets = rule.refreshTargets;
+            const vibration = document.createElement('fieldset');
+            vibration.className = 'doll-fields';
+            const duration = document.createElement('input');
+            Object.assign(duration, {type:'number', min:40, max:3000, step:20, required:true, value:channel.vib_ms ?? 200});
+            addDollField(vibration, 'vib_ms', '每次震动时间 (ms) · 40～3000，步长 20', duration);
             const spinTools = document.createElement('div');
             spinTools.className = 'port-tools spin-tools';
             const hint = document.createElement('small');
@@ -2995,7 +3065,7 @@
             const result = document.createElement('small');
             result.className = 'port-result';
             result.setAttribute('role', 'status');
-            panel.append(lights, rotation, inputs, inputHint, hint, tools, spinTools, result);
+            panel.append(lights, rotation, inputs, vibration, hint, tools, spinTools, result);
             const testSpeed = document.createElement('input');
             Object.assign(testSpeed, {type:'range', min:'1', max:'100', value:'50'});
             const speedLabel = document.createElement('label');
@@ -3026,12 +3096,8 @@
                         span_us: rotation.elements.span_us.valueAsNumber});
                 }
                 if (selected === 1) Object.assign(entry, lightValues());
-                if (selected === 2) Object.assign(entry, {
-                    io_type: Number(kind.value), active_level: Number(polarity.value),
-                    io_action: Number(action.value), io_target: Number(target.value),
-                    active_deg: inputs.elements.active_deg.valueAsNumber,
-                    rest_deg: inputs.elements.rest_deg.valueAsNumber
-                });
+                if (selected === 2) Object.assign(entry, rule.read());
+                if (selected === 4) entry.vib_ms = duration.valueAsNumber;
                 if (selected === 0) {
                     entry.role = Number(role.value);
                     entry.reversed = reversed.checked;
@@ -3068,6 +3134,7 @@
             async function requestPort(action) {
                 if (isPortalBusy() || Number(mode.value) !== channel.mode) return;
                 const data = {channel: channel.channel, mode: channel.mode};
+                if (channel.mode === 4) data.action = action;
                 if (action === 'apply') {
                     for (const input of lights.elements) if (!input.reportValidity()) return;
                     Object.assign(data, lightValues());
@@ -3075,6 +3142,7 @@
                     Object.assign(data, {r:0, g:0, b:0, led_count: channel.led_count, brightness: 0, effect: 0});
                 }
                 await queryPort(data, result, state => {
+                    if (channel.mode === 4) return state.ms ? '已触发一次 · ' + state.ms + ' ms' : '已停止震动';
                     if (channel.mode === 2) return (state.level ? '高电平 (1)' : '低电平 (0)') +
                         (state.level === (channel.active_level ?? 0) ? ' · 有效' : ' · 未触发') +
                         (state.io_events ? ' · 本次启动触发 ' + state.triggers + ' 次' : ' · 尚未收到主动上报，请检测扩展板版本');
@@ -3093,17 +3161,19 @@
                 lights.disabled = lights.hidden = selected !== 1;
                 rotation.disabled = rotation.hidden = selected !== 3;
                 inputs.disabled = inputs.hidden = selected !== 2;
-                inputMode();
-                tools.hidden = ![1, 2].includes(selected) || selected !== channel.mode;
+                vibration.hidden = vibration.disabled = selected !== 4;
+                tools.hidden = ![1, 2, 4].includes(selected) || selected !== channel.mode;
                 tools.replaceChildren();
                 result.textContent = selected !== channel.mode ? '保存并重启后，重新进入本页即可测试。' : '';
                 hint.textContent = [
                     '每次偏转后回中算一次，连续动作在两个位置按设定时间停留。',
                     '默认流动彩虹、亮度 30%，亮度 0 关灯。呼吸和闪烁各段可填 100～30000 ms，合计至少 500 ms，需 STC rgb1。试灯仅临时生效，保存并重启设置开机灯光。DIN 接信号脚，独立 5 V 供电并共地，不接板上 +5 V。',
                     '需 STC io1 或更新版。按键接信号脚和 GND。触摸或光敏模块使用兼容 5 V 上拉的开漏或开集数字输出并共地。推挽输出需转换。配网期间只读电平，不执行联动。',
-                    '360° 舵机控制转速和方向。停转点 1300～1700 µs，若静止时仍转动，微调停转点。满速偏移 50～500 µs，可用来匹配左右轮速度。'
+                    '360° 舵机控制转速和方向。停转点 1300～1700 µs，若静止时仍转动，微调停转点。满速偏移 50～500 µs，可用来匹配左右轮速度。',
+                    '需 STC vib1 或更新版。仅接高电平触发、IN 兼容 5 V 的驱动模块，按模块规格供电并共地，禁止直接接裸马达。板上有上拉，复位时可能短震。试震使用已保存时长。'
                 ][selected];
-                const actions = selected === 1 ? [['apply', '试灯'], ['off', '关灯'], ['read', '读取灯光']] : [['read', '读取电平']];
+                const actions = selected === 4 ? [['vibrate', '试震一次'], ['stop_vibration', '停止震动']] :
+                    selected === 1 ? [['apply', '试灯'], ['off', '关灯'], ['read', '读取灯光']] : [['read', '读取电平']];
                 if (!tools.hidden) {
                     for (const [action, caption] of actions) {
                         const button = document.createElement('button');
@@ -3214,6 +3284,12 @@
                 const response = await fetch('/doll/config', {cache: 'no-store'});
                 if (!response.ok) return;
                 const config = await response.json();
+                foilMode.value = config.foil ? '1' : '0';
+                foilThreshold.value = (config.foil?.threshold ?? 15) / 10;
+                foilRule = ruleFields(document.getElementById('foil-rule'), config.foil ?? {}, true);
+                foilRead.disabled = !config.foil;
+                foilResult.textContent = config.foil ? '' : '请先保存并重启，再进入本页读取。';
+                foilMode.onchange();
                 savedCarMode = carMode.checked = !!config.car_mode;
                 remoteBle.disabled = !config.ble_available;
                 remoteBle.checked = !remoteBle.disabled && config.remote_mode === 'ble';
@@ -3251,6 +3327,9 @@
                 return;
             }
             const config = {channels: [], car_mode: carMode.checked, car_speed: carSpeed.valueAsNumber};
+            if (foilMode.value === '1') {
+                config.foil = {...foilRule.read(), threshold:Math.round(foilThreshold.valueAsNumber * 10)};
+            }
             config.remote_mode = remoteBle.checked ? 'ble' : 'web';
             if (remotePin.value) config.control_pin = Number(remotePin.value);
             const panels = document.querySelectorAll('.doll-channel');
@@ -3265,17 +3344,19 @@
                 config.channels.push(channel);
             }
             const linked = new Set();
-            for (const c of config.channels) {
-                if (c.mode !== 2 || c.io_action !== 1) continue;
+            const rules = config.channels.filter(c => c.mode === 2);
+            if (config.foil) rules.push(config.foil);
+            for (const c of rules) {
+                if (c.io_action !== 1) continue;
                 const servo = config.channels[c.io_target - 1];
                 const invalid = !servo || servo.mode !== 0 || linked.has(c.io_target);
                 if (invalid || [c.active_deg, c.rest_deg].some(d => d < servo.min_deg || d > servo.max_deg)) {
-                    const panel = panels[c.channel - 1];
+                    const panel = c.channel ? panels[c.channel - 1] : foilCard;
                     panel.open = true;
                     const error = invalid ? '请选择未被其他输入占用的普通定位舵机。' :
                         '两个角度都应在目标舵机限位内（' + servo.min_deg + '° ～ ' + servo.max_deg + '°）。';
-                    panel.querySelector('.port-result').textContent = error;
-                    dollStatus.textContent = 'CH' + c.channel + ' ' + error;
+                    (c.channel ? panel.querySelector('.port-result') : foilResult).textContent = error;
+                    dollStatus.textContent = (c.channel ? 'CH' + c.channel : 'IO1') + ' ' + error;
                     panel.scrollIntoView({block: 'center'});
                     return;
                 }

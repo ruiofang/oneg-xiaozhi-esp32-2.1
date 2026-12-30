@@ -9,6 +9,7 @@
 #include <nvs.h>
 
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -91,7 +92,7 @@ int ReadInt(const cJSON* object, const char* key, int minimum, int maximum) {
     return item->valueint;
 }
 
-bool HasConfigDepth(std::string_view text) {
+bool HasConfigDepth(std::string_view text, int limit = 3) {
     int depth = 0;
     bool quoted = false;
     bool escaped = false;
@@ -107,7 +108,7 @@ bool HasConfigDepth(std::string_view text) {
         } else if (ch == '"') {
             quoted = true;
         } else if (ch == '{' || ch == '[') {
-            if (++depth > 3) {
+            if (++depth > limit) {
                 return false;
             }
         } else if (ch == '}' || ch == ']') {
@@ -143,9 +144,61 @@ RgbConfig ReadLight(const cJSON* entry) {
     return light;
 }
 
-DollConfig ParseConfig(const std::string& text, bool allow_legacy = false, RemoteConfig remote = {}) {
-    // The schema is an object containing an array of objects. Bound the JSON parser's stack use.
-    if (text.find('\0') != std::string::npos || !HasConfigDepth(text)) {
+InputRule ReadRule(const cJSON* entry) {
+    InputRule rule;
+    rule.action = static_cast<InputAction>(ReadInt(entry, "io_action", 0, int(InputAction::Wake)));
+    if (rule.action == InputAction::Servo) {
+        rule.target = ReadInt(entry, "io_target", 1, kChannels);
+        rule.active_deg = ReadInt(entry, "active_deg", -kMaxAngle, kMaxAngle);
+        rule.rest_deg = ReadInt(entry, "rest_deg", -kMaxAngle, kMaxAngle);
+    }
+    if (cJSON_HasObjectItem(entry, "vib_target"))
+        rule.vib_target = ReadInt(entry, "vib_target", 0, kChannels);
+    return rule;
+}
+
+// NVS must fit the replacement string in one page while the old value is
+// still live. Store the common fields of each channel once as an ordered
+// tuple. Keep optional input and vibration fields named. Never reorder v1.
+constexpr const char* kChannelFieldsV1[] = {
+    "mode", "wheel", "spin_reversed", "stop_us", "span_us",
+    "led_count", "r", "g", "b", "brightness", "effect", "rise_ms", "fall_ms", "on_ms", "off_ms",
+    "role", "reversed", "min_deg", "max_deg", "low_us", "center_us", "high_us",
+    "amplitude_deg", "hold_ms", "count", "release_after_motion", "custom_name",
+};
+
+bool PackChannel(cJSON* entry) {
+    auto* values = cJSON_AddArrayToObject(entry, "v1");
+    if (!values) return false;
+    for (const auto* key : kChannelFieldsV1) {
+        auto* item = cJSON_DetachItemFromObjectCaseSensitive(entry, key);
+        if (!cJSON_AddItemToArray(values, item)) {
+            cJSON_Delete(item);
+            return false;
+        }
+    }
+    return true;
+}
+
+void UnpackChannel(cJSON* entry) {
+    auto* values = cJSON_GetObjectItemCaseSensitive(entry, "v1");
+    if (!values) return;  // Original named JSON record.
+    if (!cJSON_IsArray(values) || cJSON_GetArraySize(values) != std::size(kChannelFieldsV1)) {
+        throw std::invalid_argument("Invalid stored channel length");
+    }
+    for (const auto* key : kChannelFieldsV1) {
+        if (cJSON_HasObjectItem(entry, key)) throw std::invalid_argument("Duplicate stored field");
+        auto* item = cJSON_DetachItemFromArray(values, 0);
+        if (!cJSON_AddItemToObjectCS(entry, key, item)) {
+            cJSON_Delete(item);
+            throw std::invalid_argument("Invalid stored channel");
+        }
+    }
+}
+
+DollConfig ParseConfig(const std::string& text, bool from_storage = false, RemoteConfig remote = {}) {
+    // Only NVS records may contain the extra channel tuple. Keep HTTP depth bounded at three.
+    if (text.find('\0') != std::string::npos || !HasConfigDepth(text, from_storage ? 4 : 3)) {
         throw std::invalid_argument("Invalid servo configuration JSON");
     }
     const Json root(cJSON_ParseWithLengthOpts(text.c_str(), text.size() + 1, nullptr, true), cJSON_Delete);
@@ -156,9 +209,14 @@ DollConfig ParseConfig(const std::string& text, bool allow_legacy = false, Remot
     if (!cJSON_IsArray(channels) || cJSON_GetArraySize(channels) != kChannels) {
         throw std::invalid_argument("Expected four servo channels");
     }
+    if (from_storage) {
+        // A record saved with control disabled must not restore the factory PIN.
+        if (cJSON_HasObjectItem(cJSON_GetArrayItem(channels, 0), "v1")) remote.pin = 0;
+        for (size_t i = 0; i < kChannels; ++i) UnpackChannel(cJSON_GetArrayItem(channels, i));
+    }
 
     // Old saved configurations applied the same action to all channels.
-    const bool legacy = allow_legacy && cJSON_HasObjectItem(root.get(), "amplitude_deg") &&
+    const bool legacy = from_storage && cJSON_HasObjectItem(root.get(), "amplitude_deg") &&
                         !cJSON_HasObjectItem(cJSON_GetArrayItem(channels, 0), "amplitude_deg");
     const ServoAction previous_action = legacy ? ReadAction(root.get()) : ServoAction{};
     const auto defaults = BuildDefaults();
@@ -170,7 +228,7 @@ DollConfig ParseConfig(const std::string& text, bool allow_legacy = false, Remot
         }
         remote.bluetooth = !std::strcmp(mode, "ble");
 #ifndef CONFIG_BT_NIMBLE_ENABLED
-        if (remote.bluetooth && !allow_legacy) throw std::invalid_argument("此版本未编译 BLE 支持");
+        if (remote.bluetooth && !from_storage) throw std::invalid_argument("此版本未编译 BLE 支持");
 #endif
         if (cJSON_GetObjectItemCaseSensitive(root.get(), "control_pin")) {
             remote.pin = ReadInt(root.get(), "control_pin", 100000, 999999);
@@ -178,6 +236,12 @@ DollConfig ParseConfig(const std::string& text, bool allow_legacy = false, Remot
         if (remote.bluetooth && !remote.pin) throw std::invalid_argument("请先设置六位控制码");
     }
     config.remote = remote;
+    // No foil object in earlier releases: leave GPIO1 on the volume button.
+    if (const auto* foil = cJSON_GetObjectItemCaseSensitive(root.get(), "foil")) {
+        config.foil.enabled = true;
+        config.foil.threshold = ReadInt(foil, "threshold", 2, 200);
+        config.foil.input = ReadRule(foil);
+    }
     if (const auto* car = cJSON_GetObjectItemCaseSensitive(root.get(), "car_mode")) {
         if (!cJSON_IsBool(car)) throw std::invalid_argument("Invalid car_mode");
         config.car_mode = cJSON_IsTrue(car);
@@ -212,12 +276,16 @@ DollConfig ParseConfig(const std::string& text, bool allow_legacy = false, Remot
         const std::string label = kServoPins[i];
         // Previously stored entries have neither mode nor RGB fields.
         if (cJSON_GetObjectItemCaseSensitive(entry, "mode")) {
-            channel.mode = static_cast<PortMode>(ReadInt(entry, "mode", 0, 3));
+            channel.mode = static_cast<PortMode>(ReadInt(entry, "mode", 0, int(PortMode::Vibration)));
+            if (channel.mode == PortMode::Vibration) {
+                channel.vib_ms = ReadInt(entry, "vib_ms", 40, 3000);
+                if (channel.vib_ms % 20) throw std::invalid_argument("震动时间须为 20 ms 的整数倍");
+            }
             channel.light = ReadLight(entry);
             // Old images serialized the unused 0% solid placeholder on every
             // servo and input. Never migrate an actual strip, even if dark.
             const auto& l = channel.light;
-            if (allow_legacy && channel.mode != PortMode::Rgb &&
+            if (from_storage && channel.mode != PortMode::Rgb &&
                 !cJSON_HasObjectItem(entry, "rise_ms") && !cJSON_HasObjectItem(entry, "on_ms") &&
                 !l.brightness && !l.effect && l.r == 255 && l.g == 128 && !l.b && l.led_count == kMaxLeds)
                 channel.light = RgbConfig{};
@@ -235,15 +303,9 @@ DollConfig ParseConfig(const std::string& text, bool allow_legacy = false, Remot
             }
         }
         if (channel.mode == PortMode::Input && cJSON_HasObjectItem(entry, "io_action")) {
-            auto& rule = channel.input;
-            rule.follow = ReadInt(entry, "io_type", 0, 1);
-            rule.high = ReadInt(entry, "active_level", 0, 1);
-            rule.action = static_cast<InputAction>(ReadInt(entry, "io_action", 0, int(InputAction::Wake)));
-            if (rule.action == InputAction::Servo) {
-                rule.target = ReadInt(entry, "io_target", 1, kChannels);
-                rule.active_deg = ReadInt(entry, "active_deg", -kMaxAngle, kMaxAngle);
-                rule.rest_deg = ReadInt(entry, "rest_deg", -kMaxAngle, kMaxAngle);
-            }
+            channel.input = ReadRule(entry);
+            channel.input.follow = ReadInt(entry, "io_type", 0, 1);
+            channel.input.high = ReadInt(entry, "active_level", 0, 1);
         }
         if (!ValidCalibration(channel)) {
             throw std::invalid_argument(label + ": expected low PWM < center PWM < high PWM");
@@ -253,9 +315,10 @@ DollConfig ParseConfig(const std::string& text, bool allow_legacy = false, Remot
         }
     }
     int assigned = 0;
-    for (const auto& channel : config.channels) {
-        const auto& rule = channel.input;
-        if (rule.action != InputAction::Servo) continue;
+    auto validate = [&](const InputRule& rule) {
+        if (rule.vib_target && config.channels[rule.vib_target - 1].mode != PortMode::Vibration)
+            throw std::invalid_argument("震动联动请选择已设为震动模块的通道");
+        if (rule.action != InputAction::Servo) return;
         const auto& servo = config.channels[rule.target - 1];
         if (servo.mode != PortMode::Servo || (assigned & (1 << rule.target)))
             throw std::invalid_argument("每路联动需选择独立的普通定位舵机");
@@ -263,7 +326,9 @@ DollConfig ParseConfig(const std::string& text, bool allow_legacy = false, Remot
         if (rule.active_deg < servo.min_deg || rule.active_deg > servo.max_deg ||
             rule.rest_deg < servo.min_deg || rule.rest_deg > servo.max_deg)
             throw std::invalid_argument("联动角度超出目标舵机的限位");
-    }
+    };
+    for (const auto& channel : config.channels) validate(channel.input);
+    validate(config.foil.input);
     if (config.car_mode && (left == 0 || left != right)) {
         throw std::invalid_argument("小车模式需要一左一右或两左两右的 360° 舵机");
     }
@@ -336,6 +401,14 @@ esp_err_t SaveConfigLocked(ConfigState& state, DollConfig config, const char* te
     return result;
 }
 
+bool WriteRule(cJSON* entry, const InputRule& rule) {
+    return cJSON_AddNumberToObject(entry, "io_action", int(rule.action)) &&
+           cJSON_AddNumberToObject(entry, "io_target", rule.target) &&
+           cJSON_AddNumberToObject(entry, "active_deg", rule.active_deg) &&
+           cJSON_AddNumberToObject(entry, "rest_deg", rule.rest_deg) &&
+           cJSON_AddNumberToObject(entry, "vib_target", rule.vib_target);
+}
+
 JsonText SerializeConfig(const DollConfig& config, bool include_channel_labels) {
     const Json root(cJSON_CreateObject(), cJSON_Delete);
     auto* channels = cJSON_AddArrayToObject(root.get(), "channels");
@@ -343,6 +416,11 @@ JsonText SerializeConfig(const DollConfig& config, bool include_channel_labels) 
         !cJSON_AddNumberToObject(root.get(), "car_speed", config.car_speed) ||
         !cJSON_AddStringToObject(root.get(), "remote_mode", config.remote.bluetooth ? "ble" : "web")) {
         return {nullptr, cJSON_free};
+    }
+    if (config.foil.enabled) {
+        auto* foil = cJSON_AddObjectToObject(root.get(), "foil");
+        if (!foil || !cJSON_AddNumberToObject(foil, "threshold", config.foil.threshold) ||
+            !WriteRule(foil, config.foil.input)) return {nullptr, cJSON_free};
     }
     // Never include the control code in a portal or LAN response.
     if (include_channel_labels) {
@@ -372,10 +450,9 @@ JsonText SerializeConfig(const DollConfig& config, bool include_channel_labels) 
         if (channel.mode == PortMode::Input &&
             (!cJSON_AddNumberToObject(entry, "io_type", rule.follow) ||
              !cJSON_AddNumberToObject(entry, "active_level", rule.high) ||
-             !cJSON_AddNumberToObject(entry, "io_action", int(rule.action)) ||
-             !cJSON_AddNumberToObject(entry, "io_target", rule.target) ||
-             !cJSON_AddNumberToObject(entry, "active_deg", rule.active_deg) ||
-             !cJSON_AddNumberToObject(entry, "rest_deg", rule.rest_deg))) return {nullptr, cJSON_free};
+             !WriteRule(entry, rule))) return {nullptr, cJSON_free};
+        if (channel.mode == PortMode::Vibration &&
+            !cJSON_AddNumberToObject(entry, "vib_ms", channel.vib_ms)) return {nullptr, cJSON_free};
         if (!cJSON_AddNumberToObject(entry, "mode", static_cast<int>(channel.mode)) ||
             !cJSON_AddNumberToObject(entry, "wheel", static_cast<int>(channel.spin.wheel)) ||
             !cJSON_AddBoolToObject(entry, "spin_reversed", channel.spin.reversed) ||
@@ -402,7 +479,8 @@ JsonText SerializeConfig(const DollConfig& config, bool include_channel_labels) 
             !cJSON_AddNumberToObject(entry, "hold_ms", channel.action.hold_ms) ||
             !cJSON_AddNumberToObject(entry, "count", channel.action.count) ||
             !cJSON_AddBoolToObject(entry, "release_after_motion", channel.release_after_motion) ||
-            !cJSON_AddStringToObject(entry, "custom_name", channel.custom_name.c_str())) {
+            !cJSON_AddStringToObject(entry, "custom_name", channel.custom_name.c_str()) ||
+            (!include_channel_labels && !PackChannel(entry))) {
             return {nullptr, cJSON_free};
         }
     }
@@ -467,6 +545,23 @@ Json WebDrive(const cJSON* root) {
 
 enum class PostKind { Config, Port, Drive };
 
+esp_err_t SaveError(httpd_req_t* request, esp_err_t result) {
+    const char* reason = "主控写入配置失败";
+    if (result == ESP_ERR_NVS_NOT_ENOUGH_SPACE || result == ESP_ERR_NVS_NO_FREE_PAGES) {
+        reason = "主控配置区可用空间不足";
+    } else if (result == ESP_ERR_INVALID_SIZE || result == ESP_ERR_NVS_VALUE_TOO_LONG) {
+        reason = "配置过长，请缩短自定义名称";
+    } else if (result == ESP_ERR_NO_MEM) {
+        reason = "主控内存不足，请重启后重试";
+    } else if (result == ESP_ERR_INVALID_STATE) {
+        reason = "主控正在重置设置，请重启后重试";
+    }
+    char message[160];
+    std::snprintf(message, sizeof(message), "%s（0x%x）", reason, unsigned(result));
+    ESP_LOGE(kTag, "Failed to save doll configuration: %s (%#x)", esp_err_to_name(result), unsigned(result));
+    return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR, message);
+}
+
 esp_err_t HandlePost(httpd_req_t* request, PostKind kind) {
     const bool live = kind != PostKind::Config;
     char content_type[32];
@@ -475,16 +570,16 @@ esp_err_t HandlePost(httpd_req_t* request, PostKind kind) {
         request->content_len == 0 || request->content_len > (live ? 192 : kMaxConfigBytes)) {
         return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Expected a JSON configuration");
     }
-    std::string text(request->content_len, '\0');
-    size_t received = 0;
-    while (received < text.size()) {
-        const int size = httpd_req_recv(request, text.data() + received, text.size() - received);
-        if (size <= 0) {
-            return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Incomplete servo configuration");
-        }
-        received += size;
-    }
     try {
+        std::string text(request->content_len, '\0');
+        size_t received = 0;
+        while (received < text.size()) {
+            const int size = httpd_req_recv(request, text.data() + received, text.size() - received);
+            if (size <= 0) {
+                return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Incomplete servo configuration");
+            }
+            received += size;
+        }
         if (live) {
             if (text.find('\0') != std::string::npos || !HasConfigDepth(text)) {
                 throw std::invalid_argument("Invalid port request");
@@ -496,12 +591,17 @@ esp_err_t HandlePost(httpd_req_t* request, PostKind kind) {
                 return json ? SendJson(request, json.get()) : httpd_resp_send_500(request);
             }
             const char* action = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root.get(), "action"));
-            if (action && std::string_view(action) == "probe") {
-                const Json result(ProbeBoard(), cJSON_Delete);
+            if (action && (std::string_view(action) == "probe" || std::string_view(action) == "foil")) {
+                const Json result(std::string_view(action) == "foil" ? ReadFoilStatus() : ProbeBoard(), cJSON_Delete);
                 const JsonText json(cJSON_PrintUnformatted(result.get()), cJSON_free);
                 return json ? SendJson(request, json.get()) : httpd_resp_send_500(request);
             }
             const int channel = ReadInt(root.get(), "channel", 1, kChannels);
+            if (action && (std::string_view(action) == "vibrate" || std::string_view(action) == "stop_vibration")) {
+                const Json result(ControlVibration(channel, std::string_view(action) == "stop_vibration"), cJSON_Delete);
+                const JsonText json(cJSON_PrintUnformatted(result.get()), cJSON_free);
+                return json ? SendJson(request, json.get()) : httpd_resp_send_500(request);
+            }
             const auto mode = static_cast<PortMode>(ReadInt(root.get(), "mode", 1, 2));
             const bool write = mode == PortMode::Rgb && cJSON_HasObjectItem(root.get(), "brightness");
             const RgbConfig light = write ? ReadLight(root.get()) : RgbConfig{};
@@ -513,24 +613,21 @@ esp_err_t HandlePost(httpd_req_t* request, PostKind kind) {
         drive_token = 0;
         StopDriveIfConfigured();
         const auto saved = SerializeConfig(config, false);
-        if (!saved) return httpd_resp_send_500(request);
+        if (!saved) return SaveError(request, ESP_ERR_NO_MEM);
         auto& state = State();
         esp_err_t result;
         {
             const std::lock_guard<std::mutex> lock(state.mutex);
             result = SaveConfigLocked(state, std::move(config), saved.get());
         }
-        if (result != ESP_OK) {
-            ESP_LOGE(kTag, "Failed to save doll configuration: %s", esp_err_to_name(result));
-            return httpd_resp_send_500(request);
-        }
+        if (result != ESP_OK) return SaveError(request, result);
     } catch (const std::invalid_argument& e) {
         return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, e.what());
     } catch (const BoardError& e) {
         ESP_LOGW(kTag, "STC: %s", e.what());
         return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR, e.what());
     } catch (const std::bad_alloc&) {
-        return httpd_resp_send_500(request);
+        return live ? httpd_resp_send_500(request) : SaveError(request, ESP_ERR_NO_MEM);
     } catch (const std::runtime_error& e) {
         ESP_LOGW(kTag, "Port request failed: %s", e.what());
         return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR, "扩展板未确认，请检查接线和 STC 固件版本。");

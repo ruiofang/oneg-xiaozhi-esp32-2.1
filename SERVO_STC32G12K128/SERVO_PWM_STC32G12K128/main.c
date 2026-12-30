@@ -29,8 +29,9 @@
 
 static ServoSettings settings = {
     {SERVO_NEUTRAL_US, SERVO_NEUTRAL_US, SERVO_NEUTRAL_US, SERVO_NEUTRAL_US},
-    0, 0, 0, {RGB_DEFAULTS, RGB_DEFAULTS, RGB_DEFAULTS, RGB_DEFAULTS}, 0, 0, 0, {0, 0, 0, 0}, {0, 0, 0, 0}
+    0, 0, 0, {RGB_DEFAULTS, RGB_DEFAULTS, RGB_DEFAULTS, RGB_DEFAULTS}, 0, 0, 0, {0, 0, 0, 0}, {0, 0, 0, 0}, 0
 };
+static volatile unsigned char vib_ticks[SERVO_CHANNEL_COUNT];
 static unsigned char rgb_pending;
 static unsigned char rgb_animated;
 static unsigned char rgb_priming;
@@ -104,7 +105,7 @@ static void ports_apply(unsigned char previous_rgb)
 
     /* Disconnect the peripheral before changing direction. A pin returning
      * to servo stays low until explicitly enabled by a subsequent set. */
-    PWMB_ENO &= (unsigned char)~pwm_pins(settings.rgb_mask | inputs);
+    PWMB_ENO &= (unsigned char)~pwm_pins(settings.rgb_mask | inputs | settings.vib_mask);
     P2 &= 0xF0u;
     P2M1 |= inputs;
     P2M0 = (P2M0 & 0xF0u) | (SERVO_ALL_CHANNELS & ~inputs);
@@ -243,6 +244,12 @@ void pwmb_isr(void) interrupt PWMB_VECTOR
     PWMB_SR1 &= (unsigned char)~PWM_UPDATE;
     /* 50 Hz clock only. Rendering and GPIO transfers stay out of the ISR. */
     if (++rgb_clock == 2u * WS_PHASES) rgb_clock = 0;
+    /* Independent hardware deadline even if the host disappears. Bit writes
+     * leave the other three outputs and their port latches untouched. */
+    if (vib_ticks[0] && !--vib_ticks[0]) P20 = 0;
+    if (vib_ticks[1] && !--vib_ticks[1]) P21 = 0;
+    if (vib_ticks[2] && !--vib_ticks[2]) P22 = 0;
+    if (vib_ticks[3] && !--vib_ticks[3]) P23 = 0;
     RELEASE_PREVIOUS(0, 5);
     RELEASE_PREVIOUS(1, 6);
     RELEASE_PREVIOUS(2, 7);
@@ -353,16 +360,35 @@ static unsigned char process_request(const volatile unsigned char *line,
     ServoUpdate update;
     unsigned char previous_rgb = settings.rgb_mask;
     unsigned char previous_inputs = settings.input_mask;
+    unsigned char previous_vib = settings.vib_mask;
 
     response_length = servo_process_request(&settings, line, length, reply, P2, &update);
     if (update.kind == SERVO_WRITE_PWM || update.kind == SERVO_WRITE_DRIVE) {
         pwm_apply_settings();
         run_activity_periods = RUN_ACTIVITY_PERIODS;
+    } else if (update.kind == SERVO_WRITE_VIB) {
+        unsigned char interrupts = PWMB_IER;
+        PWMB_IER = 0;
+        vib_ticks[update.index] = update.ticks;
+        switch (update.index) {
+            case 0: P20 = update.ticks != 0; break;
+            case 1: P21 = update.ticks != 0; break;
+            case 2: P22 = update.ticks != 0; break;
+            case 3: P23 = update.ticks != 0; break;
+        }
+        PWMB_IER = interrupts;
     } else if (update.kind == SERVO_WRITE_PORTS) {
+        /* A new routing transaction always cancels old pulses. */
+        vib_ticks[0] = vib_ticks[1] = vib_ticks[2] = vib_ticks[3] = 0;
+        if (previous_vib & 1u) P20 = 0;
+        if (previous_vib & 2u) P21 = 0;
+        if (previous_vib & 4u) P22 = 0;
+        if (previous_vib & 8u) P23 = 0;
         /* ESP can reboot while this board stays powered. Even an identical
          * ports_set must start a fresh baseline for that new receiver. */
         inputs.mask = 0;
-        if (previous_rgb != settings.rgb_mask || previous_inputs != settings.input_mask)
+        if (previous_rgb != settings.rgb_mask || previous_inputs != settings.input_mask ||
+            previous_vib != settings.vib_mask)
             ports_apply(previous_rgb);
         else
             pwm_apply_settings();

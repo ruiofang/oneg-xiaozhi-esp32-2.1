@@ -22,7 +22,7 @@ inline constexpr std::array<const char*, 7> kRoleNames = {
 };
 
 enum class Role { Unused, LeftHand, RightHand, LeftFoot, RightFoot, Neck, Tail, Custom };
-enum class PortMode { Servo, Rgb, Input, Spin };
+enum class PortMode { Servo, Rgb, Input, Spin, Vibration };
 enum class Wheel { Independent, Left, Right };
 inline constexpr int kMaxLeds = 60;
 inline constexpr int kMaxLightEffect = 3;
@@ -91,6 +91,7 @@ struct ServoChannel {
     RgbConfig light{};
     SpinConfig spin{};
     InputRule input{};
+    int vib_ms = 200;
 };
 
 inline constexpr int kDefaultPin = 123456;
@@ -100,11 +101,18 @@ struct RemoteConfig {
     int pin = kDefaultPin;
 };
 
+struct FoilConfig {
+    bool enabled = false;
+    int threshold = 15;  // thousandths above the idle reading
+    InputRule input{};
+};
+
 struct DollConfig {
     std::array<ServoChannel, kChannels> channels;
     bool car_mode = false;
     int car_speed = kDefaultSpeed;
     RemoteConfig remote{};
+    FoilConfig foil{};
 };
 
 DollConfig GetDollConfig();
@@ -121,6 +129,8 @@ public:
 cJSON* ProbeBoard();
 // Uses the saved port assignment. A null light reads the live pin or RGB state.
 cJSON* ControlPort(int channel, PortMode mode, const RgbConfig* light);
+cJSON* ControlVibration(int channel, bool stop);
+cJSON* ReadFoilStatus();
 cJSON* ControlDrive(std::string_view action, int speed, int duration_ms, int channel = 0);
 void StopDriveIfConfigured();
 esp_err_t SetReleaseAfterMotion(int channel, bool release);
